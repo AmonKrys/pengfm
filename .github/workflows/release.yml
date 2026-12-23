@@ -1,0 +1,126 @@
+name: Release Linux x86-64 Prebuilt
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-x86_64:
+    # Ubuntu 22.04 ships glibc 2.35, ensuring compatibility across Debian 12+, Ubuntu 22.04+,
+    # Fedora, Arch, SteamOS/Bazzite, openSUSE, and the official PengVIn <= GLIBC_2.38 rule.
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: clippy
+
+      - name: Run unit tests and clippy
+        env:
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: "-C target-cpu=x86-64"
+        run: |
+          cargo test --release --locked
+          cargo clippy --release --locked --all-targets -- -D warnings
+
+      - name: Build release cdylib
+        env:
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: "-C target-cpu=x86-64"
+        run: cargo build --release --locked
+
+      - name: Verify ELF hygiene and GLIBC <= 2.35
+        run: |
+          set -euo pipefail
+          SO="target/release/libpengfm.so"
+
+          echo "=== Exported symbols ==="
+          EXPORTS="$(nm -D --defined-only "$SO" | awk '{print $3}')"
+          echo "$EXPORTS"
+          if [ "$EXPORTS" != "pengvin_mod_entry" ]; then
+            echo "ERROR: expected only pengvin_mod_entry export" >&2
+            exit 1
+          fi
+
+          echo "=== Dynamic dependencies ==="
+          ldd "$SO"
+          if ldd "$SO" | grep -q "not found"; then
+            echo "ERROR: missing shared library dependency" >&2
+            exit 1
+          fi
+          BAD_NEEDED="$(readelf -d "$SO" | awk '/NEEDED/{gsub(/[\[\]]/,"",$5); print $5}' | grep -Ev '^(libc\.so\.6|libm\.so\.6|libgcc_s\.so\.1|ld-linux-x86-64\.so\.2)$' || true)"
+          if [ -n "$BAD_NEEDED" ]; then
+            echo "ERROR: unexpected NEEDED libraries: $BAD_NEEDED" >&2
+            exit 1
+          fi
+
+          echo "=== GLIBC symbol versions ==="
+          MAX_GLIBC="$(objdump -T "$SO" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV | tail -n1)"
+          echo "Max GLIBC: $MAX_GLIBC"
+          python3 - "$MAX_GLIBC" <<'PY'
+          import sys
+          ver = tuple(int(x) for x in sys.argv[1].split("_")[1].split("."))
+          assert ver <= (2, 35), f"GLIBC too new: {ver} > (2, 35)"
+          PY
+
+      - name: Package deterministic release archive
+        id: pkg
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-dev}"
+          ASSET="pengfm-${TAG}-linux-x86_64.tar.gz"
+          STAGE="dist/pengfm"
+          rm -rf dist
+          mkdir -p "$STAGE"
+          cp target/release/libpengfm.so "$STAGE/libpengfm.so"
+          cp mod.toml "$STAGE/mod.toml"
+          cp icon.svg "$STAGE/icon.svg"
+          cp assets/logo.png "$STAGE/icon.png"
+          cp README.md "$STAGE/README.md"
+          cp LICENSE "$STAGE/LICENSE"
+          if [ -d images ]; then
+            cp -r images "$STAGE/images"
+          fi
+          tar --sort=name --mtime='UTC 2026-01-01' --owner=0 --group=0 --numeric-owner \
+            -czf "dist/$ASSET" -C "$STAGE" .
+          (cd dist && sha256sum "$ASSET" > SHA256SUMS)
+          SHA="$(awk '{print $1}' dist/SHA256SUMS)"
+          SIZE="$(stat -c%s "dist/$ASSET")"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "size=$SIZE" >> "$GITHUB_OUTPUT"
+          echo "Packaged $ASSET ($SIZE bytes, sha256=$SHA)"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pengfm-linux-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/${{ steps.pkg.outputs.asset }}
+            dist/SHA256SUMS
+          body: |
+            ## PengFM ${{ github.ref_name }} (Linux x86-64, GLIBC <= 2.35)
+
+            - **Asset:** `${{ steps.pkg.outputs.asset }}`
+            - **SHA-256:** `${{ steps.pkg.outputs.sha256 }}`
+            - **Size:** `${{ steps.pkg.outputs.size }}` bytes
+
+            Compatible with Debian 12+, Ubuntu 22.04+, Fedora, Arch, CachyOS, SteamOS, Bazzite, and openSUSE.

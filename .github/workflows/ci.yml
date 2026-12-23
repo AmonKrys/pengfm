@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: clippy
+
+      - name: Validate scripts and catalog
+        run: |
+          sh -n install-pengfm.sh
+          sh -n scripts/pengfm-folder.sh
+          bash -n install.sh
+          python3 -c 'import json; d=json.load(open("catalog.json")); assert d["schema_version"]==1 and len(d["mods"])>=1'
+
+      - name: Run unit tests
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: cargo test --release --locked
+
+      - name: Run clippy
+        env:
+          CARGO_INCREMENTAL: "0"
+        run: cargo clippy --release --locked --all-targets -- -D warnings
+
+      - name: Build and verify ELF hygiene
+        env:
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: "-C target-cpu=x86-64"
+        run: |
+          set -euo pipefail
+          cargo build --release --locked
+          SO="target/release/libpengfm.so"
+          EXPORTS="$(nm -D --defined-only "$SO" | awk '{print $3}')"
+          test "$EXPORTS" = "pengvin_mod_entry"
+          ! ldd "$SO" | grep -q "not found"
+          MAX_GLIBC="$(objdump -T "$SO" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV | tail -n1)"
+          python3 - "$MAX_GLIBC" <<'PY'
+          import sys
+          ver = tuple(int(x) for x in sys.argv[1].split("_")[1].split("."))
+          assert ver <= (2, 35), f"GLIBC too new: {ver} > (2, 35)"
+          PY

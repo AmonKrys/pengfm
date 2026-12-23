@@ -1,0 +1,7 @@
+name = "PengFM"
+version = "0.4.0"
+author = "krys"
+description = "Local FM radio station for the title's radio wheel (100% offline, plays local MP3/FLAC/ALAC/WAV/OGG/AAC tracks with LUFS leveling, 3D car acoustics, and live spectrum)."
+library = "libpengfm.so"
+abi = "1.6"
+enabled = false

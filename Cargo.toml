@@ -1,0 +1,30 @@
+[package]
+name = "pengfm"
+version = "0.4.0"
+edition = "2024"
+description = "PengFM - Native local-music FM radio station for PengVIn (ABI v1.6)"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pengvin-mod = { path = "sdk/pengvin-mod" }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "wav", "ogg", "vorbis", "aac", "alac", "isomp4", "pcm"] }
+lofty = "0.22"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[profile.quick]
+inherits = "release"
+lto = "off"
+incremental = true
+
+[workspace]
