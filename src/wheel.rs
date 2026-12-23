@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Radio wheel widget discovery and live icon-slot geometry measurement.
+//!
+//! Derived from PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later).
 
 use std::cell::RefCell;
 use std::sync::Mutex;

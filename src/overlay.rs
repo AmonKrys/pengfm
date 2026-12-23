@@ -40,7 +40,7 @@ pub struct OverlaySnapshot {
     pub duration_secs: f64,
     pub track_revision: u64,
     pub track_changed_at_ns: u64,
-    pub cover_bytes: Option<Vec<u8>>,
+    pub cover_bytes: Option<Arc<[u8]>>,
     pub playing: bool,
     pub user_paused: bool,
     pub shuffle: bool,

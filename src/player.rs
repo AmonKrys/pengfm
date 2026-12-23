@@ -44,7 +44,7 @@ pub struct PlaybackSnapshot {
     pub current_track_index: Option<usize>,
     pub track_revision: u64,
     pub track_changed_at_ns: u64,
-    pub cover_bytes: Option<Vec<u8>>,
+    pub cover_bytes: Option<Arc<[u8]>>,
     pub playing: bool,
     pub user_paused: bool,
     pub shuffle: bool,
@@ -476,7 +476,7 @@ impl LinearResampler {
         }
 
         let mut pos = self.phase;
-        while pos < in_frames as f64 {
+        while pos < (in_frames as f64) - 1.0 {
             let idx = pos.floor() as isize;
             let frac = (pos - idx as f64) as f32;
             let s0 = if idx < 0 {
@@ -580,7 +580,7 @@ fn run_worker(
                          playing: bool,
                          user_paused: bool,
                          shuffle: bool,
-                         new_cover: Option<Option<Vec<u8>>>| {
+                         new_cover: Option<Option<Arc<[u8]>>>| {
         if let Ok(mut g) = snap.lock() {
             if let Some(tr) = playlist.current() {
                 g.title = tr.title.clone();
@@ -649,7 +649,7 @@ fn run_worker(
                 if dec.needs_lufs_scan {
                     let _ = lufs_req_tx.send(track.path.clone());
                 }
-                let cover = track.read_cover_art();
+                let cover = track.read_cover_art().map(Arc::<[u8]>::from);
                 *decoder = Some(dec);
                 *rev = rev.wrapping_add(1);
                 publish_track(
@@ -1216,5 +1216,43 @@ mod tests {
         assert!((buf[0] - 0.4).abs() < 1e-5);
         assert!(buf.iter().all(|v| v.is_finite() && v.abs() <= 1.0));
         assert_eq!(buf[4], 0.0);
+    }
+
+    #[test]
+    fn linear_resampler_matches_contiguous_across_packet_seams() {
+        let frames = 2_000usize;
+        let mut input = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let v = i as f32;
+            input.push(v);
+            input.push(-0.5 * v);
+        }
+
+        for in_rate in [44_100u32, 96_000u32] {
+            let mut whole = LinearResampler::new(in_rate, OUTPUT_RATE);
+            let mut whole_out = Vec::new();
+            whole.process(&input, &mut whole_out);
+
+            let mut split = LinearResampler::new(in_rate, OUTPUT_RATE);
+            let mut split_out = Vec::new();
+            let mut offset = 0usize;
+            for chunk_frames in [500usize, 1, 700, 799] {
+                let end = offset + chunk_frames;
+                split.process(&input[offset * 2..end * 2], &mut split_out);
+                offset = end;
+            }
+            assert_eq!(offset, frames);
+            assert_eq!(
+                whole_out.len(),
+                split_out.len(),
+                "rate {in_rate}: output length mismatch"
+            );
+            for (idx, (a, b)) in whole_out.iter().zip(split_out.iter()).enumerate() {
+                assert!(
+                    (a - b).abs() < 1e-4,
+                    "rate {in_rate}: sample {idx} mismatch ({a} vs {b})"
+                );
+            }
+        }
     }
 }

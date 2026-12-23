@@ -95,11 +95,11 @@ struct PengFmMod {
     radio_active: AtomicBool,
     radio_selected: AtomicBool,
     wheel_open_unpaused: AtomicBool,
-    prev_pad_buttons: AtomicU32,
+    prev_pad_buttons: [AtomicU32; 4],
+    pad_hold_mask: [AtomicU32; 4],
     pad_scrub_next_ns: AtomicU64,
     pad_vol_next_ns: AtomicU64,
     key_scrub_next_ns: AtomicU64,
-    prev_numpad_mask: AtomicU32,
 }
 
 impl NativeMod for PengFmMod {
@@ -127,7 +127,7 @@ impl NativeMod for PengFmMod {
         host.log(
             LogLevel::Info,
             &format!(
-                "PengFM 0.4 initialized (station='{}', folder={})",
+                "PengFM 0.4.1 initialized (station='{}', folder={})",
                 cfg.station_name,
                 music_dir.display()
             ),
@@ -165,11 +165,11 @@ impl NativeMod for PengFmMod {
             radio_active: AtomicBool::new(false),
             radio_selected: AtomicBool::new(false),
             wheel_open_unpaused: AtomicBool::new(false),
-            prev_pad_buttons: AtomicU32::new(0),
+            prev_pad_buttons: [const { AtomicU32::new(0) }; 4],
+            pad_hold_mask: [const { AtomicU32::new(0) }; 4],
             pad_scrub_next_ns: AtomicU64::new(0),
             pad_vol_next_ns: AtomicU64::new(0),
             key_scrub_next_ns: AtomicU64::new(0),
-            prev_numpad_mask: AtomicU32::new(0),
         })
     }
 
@@ -404,6 +404,49 @@ impl NativeMod for PengFmMod {
             .default_key(KeyChord::new(VK_M, MOD_CTRL))
             .on_trigger(on_show_card, user);
 
+        // Remappable Lafy numpad bindings (gated on PengFM being selected).
+        let _ = actions
+            .action("numpad_next", "Next track (Numpad)")
+            .description("Skip to the next track using the numpad.")
+            .default_key(KeyChord::key(VK_NUMPAD6))
+            .consume(false)
+            .on_trigger(on_next_track, user);
+
+        let _ = actions
+            .action("numpad_prev", "Previous track (Numpad)")
+            .description("Restart or go to the previous track using the numpad.")
+            .default_key(KeyChord::key(VK_NUMPAD4))
+            .consume(false)
+            .on_trigger(on_prev_track, user);
+
+        let _ = actions
+            .action("numpad_pause", "Pause / Resume (Numpad)")
+            .description("Pause or resume playback using the numpad.")
+            .default_key(KeyChord::key(VK_NUMPAD5))
+            .consume(false)
+            .on_trigger(on_toggle_pause, user);
+
+        let _ = actions
+            .action("numpad_vol_up", "Volume up (+5%, Numpad)")
+            .description("Increase PengFM volume gain using the numpad.")
+            .default_key(KeyChord::key(VK_NUMPAD8))
+            .consume(false)
+            .on_trigger(on_vol_up, user);
+
+        let _ = actions
+            .action("numpad_vol_down", "Volume down (-5%, Numpad)")
+            .description("Decrease PengFM volume gain using the numpad.")
+            .default_key(KeyChord::key(VK_NUMPAD2))
+            .consume(false)
+            .on_trigger(on_vol_down, user);
+
+        let _ = actions
+            .action("numpad_shuffle", "Toggle shuffle (Numpad)")
+            .description("Turn shuffle on or off using the numpad.")
+            .default_key(KeyChord::key(VK_MULTIPLY))
+            .consume(false)
+            .on_trigger(on_toggle_shuffle, user);
+
         Ok(())
     }
 
@@ -486,11 +529,10 @@ impl NativeMod for PengFmMod {
         self.wheel_open_unpaused
             .store(state.wheel_open && !state.paused && state.selected, Ordering::Release);
 
-        // Lafy Numpad shortcuts + held-key scrubbing (Numpad 3 forward / Numpad 1 rewind).
+        // Held-key Lafy scrubbing (Numpad 3 forward / Numpad 1 rewind).
         if !state.paused && !browser_ui::is_open() && self.host.input().window_focused() {
-            self.poll_lafy_numpad(should_play, should_play || (state.seated && state.selected));
+            self.poll_lafy_scrub(should_play);
         } else {
-            self.prev_numpad_mask.store(0, Ordering::Relaxed);
             self.key_scrub_next_ns.store(0, Ordering::Relaxed);
         }
 
@@ -580,21 +622,32 @@ impl NativeMod for PengFmMod {
         consumed
     }
 
-    fn on_gamepad(&self, _slot: u32, connected: bool, pad: &mut Pad) -> u32 {
+    fn on_gamepad(&self, slot: u32, connected: bool, pad: &mut Pad) -> u32 {
+        let idx = slot as usize;
+        if idx >= 4 {
+            return 0;
+        }
         if !connected {
+            self.prev_pad_buttons[idx].store(0, Ordering::Release);
+            self.pad_hold_mask[idx].store(0, Ordering::Release);
             return 0;
         }
         if browser_ui::is_open() {
             let snap = overlay::latest_snapshot();
             let (mask, action) = browser_ui::handle_gamepad(pad.buttons, &snap);
+            if matches!(action, BrowserAction::Close) {
+                self.pad_hold_mask[idx].fetch_or(PAD_B, Ordering::AcqRel);
+                self.prev_pad_buttons[idx].store(pad.buttons, Ordering::Release);
+            }
             self.apply_browser_action(action);
             return mask;
         }
 
-        let prev = self.prev_pad_buttons.swap(pad.buttons, Ordering::AcqRel);
+        let prev = self.prev_pad_buttons[idx].swap(pad.buttons, Ordering::AcqRel);
         let rising = pad.buttons & !prev;
+        let prev_hold = self.pad_hold_mask[idx].load(Ordering::Acquire);
         let now = now_ns();
-        let mut consumed = 0u32;
+        let mut newly_consumed = 0u32;
 
         let active = self.radio_active.load(Ordering::Acquire);
         let selected = self.radio_selected.load(Ordering::Acquire);
@@ -607,17 +660,21 @@ impl NativeMod for PengFmMod {
             if rising & PAD_A != 0 {
                 self.player.next_track();
                 self.manual_card_at_ns.store(now, Ordering::Release);
-                consumed |= PAD_A;
+                newly_consumed |= PAD_A;
             } else if rising & PAD_B != 0 {
                 self.player.prev_track();
                 self.manual_card_at_ns.store(now, Ordering::Release);
-                consumed |= PAD_B;
+                newly_consumed |= PAD_B;
             } else if rising & PAD_X != 0 {
                 self.player.toggle_pause();
                 self.manual_card_at_ns.store(now, Ordering::Release);
-                consumed |= PAD_X;
+                newly_consumed |= PAD_X;
             }
         }
+
+        let hold = advance_hold_mask(prev_hold, pad.buttons, newly_consumed);
+        self.pad_hold_mask[idx].store(hold, Ordering::Release);
+        let mut consumed = hold;
 
         // 2. Lafy scrubbing (hold D-Pad Left + RT = forward, LT = rewind):
         //    half trigger (0.12..0.78) = 1s steps; full trigger (>0.78) = 5s steps; repeats at 4 Hz.
@@ -644,8 +701,10 @@ impl NativeMod for PengFmMod {
         // 3. Lafy wheel volume (on open FM wheel, no LB/RB held):
         //    Y = Volume +5%, B = Volume -5% (immediate first step, 0.45s delay, then 0.12s repeat).
         let shoulders_held = pad.buttons & (PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER) != 0;
-        let wheel_vol_up = wheel_open && !shoulders_held && (pad.buttons & PAD_Y != 0);
-        let wheel_vol_down = wheel_open && !shoulders_held && (pad.buttons & PAD_B != 0);
+        let wheel_vol_up =
+            wheel_open && !shoulders_held && (pad.buttons & PAD_Y != 0) && (hold & PAD_Y == 0);
+        let wheel_vol_down =
+            wheel_open && !shoulders_held && (pad.buttons & PAD_B != 0) && (hold & PAD_B == 0);
         if wheel_vol_up || wheel_vol_down {
             let first = rising & (PAD_Y | PAD_B) != 0;
             let next_at = self.pad_vol_next_ns.load(Ordering::Relaxed);
@@ -684,54 +743,9 @@ impl NativeMod for PengFmMod {
 }
 
 impl PengFmMod {
-    fn poll_lafy_numpad(&self, active: bool, selected: bool) {
+    fn poll_lafy_scrub(&self, active: bool) {
         let input = self.host.input();
-        let mut mask = 0u32;
-        if input.is_key_down(VK_NUMPAD6) {
-            mask |= 1 << 0;
-        }
-        if input.is_key_down(VK_NUMPAD4) {
-            mask |= 1 << 1;
-        }
-        if input.is_key_down(VK_NUMPAD5) {
-            mask |= 1 << 2;
-        }
-        if input.is_key_down(VK_NUMPAD8) {
-            mask |= 1 << 3;
-        }
-        if input.is_key_down(VK_NUMPAD2) {
-            mask |= 1 << 4;
-        }
-        if input.is_key_down(VK_MULTIPLY) {
-            mask |= 1 << 5;
-        }
-        let prev = self.prev_numpad_mask.swap(mask, Ordering::AcqRel);
-        let rising = mask & !prev;
         let now = now_ns();
-
-        if selected {
-            if rising & (1 << 0) != 0 {
-                self.player.next_track();
-                self.manual_card_at_ns.store(now, Ordering::Release);
-            }
-            if rising & (1 << 1) != 0 {
-                self.player.prev_track();
-                self.manual_card_at_ns.store(now, Ordering::Release);
-            }
-            if rising & (1 << 2) != 0 {
-                self.player.toggle_pause();
-                self.manual_card_at_ns.store(now, Ordering::Release);
-            }
-        }
-        if rising & (1 << 3) != 0 {
-            self.adjust_volume(0.05, true);
-        }
-        if rising & (1 << 4) != 0 {
-            self.adjust_volume(-0.05, true);
-        }
-        if rising & (1 << 5) != 0 {
-            self.toggle_shuffle();
-        }
 
         // Held Numpad 3 = scrub forward (+1s every 0.25s), Numpad 1 = scrub backward (-1s every 0.25s).
         let fwd = input.is_key_down(VK_NUMPAD3);
@@ -1084,11 +1098,19 @@ unsafe extern "C" fn on_seek_fwd(user: usize, _id: ActionId) {
 }
 
 unsafe extern "C" fn on_vol_up(user: usize, _id: ActionId) {
-    with_mod(user, |m| m.adjust_volume(0.05, true));
+    with_mod(user, |m| {
+        if m.radio_selected.load(Ordering::Acquire) {
+            m.adjust_volume(0.05, true);
+        }
+    });
 }
 
 unsafe extern "C" fn on_vol_down(user: usize, _id: ActionId) {
-    with_mod(user, |m| m.adjust_volume(-0.05, true));
+    with_mod(user, |m| {
+        if m.radio_selected.load(Ordering::Acquire) {
+            m.adjust_volume(-0.05, true);
+        }
+    });
 }
 
 unsafe extern "C" fn on_toggle_pause(user: usize, _id: ActionId) {
@@ -1101,11 +1123,19 @@ unsafe extern "C" fn on_toggle_pause(user: usize, _id: ActionId) {
 }
 
 unsafe extern "C" fn on_toggle_shuffle(user: usize, _id: ActionId) {
-    with_mod(user, |m| m.toggle_shuffle());
+    with_mod(user, |m| {
+        if m.radio_selected.load(Ordering::Acquire) {
+            m.toggle_shuffle();
+        }
+    });
 }
 
 unsafe extern "C" fn on_toggle_repeat(user: usize, _id: ActionId) {
-    with_mod(user, |m| m.toggle_repeat());
+    with_mod(user, |m| {
+        if m.radio_selected.load(Ordering::Acquire) {
+            m.toggle_repeat();
+        }
+    });
 }
 
 unsafe extern "C" fn on_show_card(user: usize, _id: ActionId) {
@@ -1181,4 +1211,36 @@ fn pick_directory_dialog(host: Host, start_dir: &std::path::Path) -> PickerOutco
     PickerOutcome::NoTool
 }
 
+/// Keeps consumed gamepad buttons masked on subsequent polls until physically released.
+fn advance_hold_mask(prev_hold: u32, buttons: u32, newly_consumed: u32) -> u32 {
+    (prev_hold & buttons) | (newly_consumed & buttons)
+}
+
 declare_mod!(PengFmMod);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gamepad_hold_mask_persists_until_release() {
+        // Rising RB+A latches PAD_A.
+        let hold1 = advance_hold_mask(0, PAD_RIGHT_SHOULDER | PAD_A, PAD_A);
+        assert_eq!(hold1, PAD_A);
+
+        // Poll 2: A still held (even with RB released) stays masked.
+        let hold2 = advance_hold_mask(hold1, PAD_A, 0);
+        assert_eq!(hold2, PAD_A);
+
+        // Poll 3: A released clears the mask.
+        let hold3 = advance_hold_mask(hold2, 0, 0);
+        assert_eq!(hold3, 0);
+
+        // Closing queue latches PAD_B; poll 2 keeps PAD_B masked until released.
+        let b_latched = advance_hold_mask(PAD_B, PAD_B, 0);
+        assert_eq!(b_latched, PAD_B);
+        let b_held_with_other = advance_hold_mask(b_latched, PAD_B | PAD_X, 0);
+        assert_eq!(b_held_with_other, PAD_B);
+        assert_eq!(advance_hold_mask(b_held_with_other, PAD_X, 0), 0);
+    }
+}

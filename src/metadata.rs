@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Radio wheel layout hook (`0x530D5E0`) updating station name and track/artist text fields.
+//!
+//! Derived from PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later).
 
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};

@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/AmonKrys/pengfm/main/install-pengfm
 Or install offline from a downloaded `.tar.gz` archive:
 
 ```sh
-./install-pengfm.sh --archive pengfm-v0.4.0-linux-x86_64.tar.gz
+./install-pengfm.sh --archive pengfm-v0.4.1-linux-x86_64.tar.gz
 ```
 
 ### Build from source
@@ -48,11 +48,11 @@ PengFM supports three ways to pick your local music library:
 
 1. Default folder: open PengVIn Launcher, go to Mods, select PengFM, click Open folder on `data/pengfm`, and place audio files inside `music/`.
 2. PengVIn menu presets: change Music folder in PengVIn Launcher or in-game under Pause, Settings, PengVIn, Mods, PengFM. Presets include `XDG_MUSIC_DIR`, common home folders, and mounted drives under `/run/media` and `/mnt`.
-3. Graphical folder picker: click Choose folder (File Manager) in the in-game PengVIn Mods menu, or run `./scripts/pengfm-folder.sh` outside the title. Both use `zenity`, `kdialog`, or `yad` and save the path to `data/pengfm/config.toml`.
+3. Graphical folder picker: click Choose folder (File Manager) in the in-game PengVIn Mods menu. It uses `zenity`, `kdialog`, or `yad` and saves the path to `data/pengfm/config.toml`.
 
 ## Controls
 
-Default bindings follow Lafy Music and can be remapped in Pause, Settings, PengVIn, Mods.
+Default bindings follow Lafy Music. Keyboard actions (including numpad `6/4/5/8/2/*`) can be remapped in Pause, Settings, PengVIn, Mods; held `Numpad 3` / `Numpad 1` scrub and gamepad combos are fixed.
 
 | Action | Keyboard | Gamepad |
 |---|---|---|
@@ -70,7 +70,12 @@ Default bindings follow Lafy Music and can be remapped in Pause, Settings, PengV
 
 - Requires PengVIn ABI 1.6+ and title build `1.0.2.1` (`1794606036`). On other builds the mod stays inactive.
 - Release binaries are compiled on Ubuntu 22.04 (`GLIBC <= 2.35`, `x86-64` baseline) with no dependencies beyond `libc`, `libm`, and `libgcc_s`, and work on Debian 12+, Ubuntu 22.04+, Fedora, Arch, CachyOS, SteamOS, Bazzite, and openSUSE.
-- Do not enable PengFM alongside other mods that append radio stations to the vehicle radio wheel (such as Spotify Radio, Nightwave Plaza, Custom Radio, YTMusic Radio, or VISE radio mods).
+- Do not enable PengFM alongside other mods that append radio stations to the vehicle radio wheel (such as Spotify Radio, Nightwave Plaza, Custom Radio, YTMusic Radio, `nubston-radio-manager`, `skyline` radio, or VISE radio mods).
+- Default `F9` queue hotkey overlaps with `leonida-undead`, `topper-trainer`, `skyline`, and `fastermp`; remap it in PengVIn Hotkeys if needed.
+
+## Attribution
+
+`src/title.rs`, `src/wheel.rs`, and `src/metadata.rs` derive from PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later).
 
 ## License
 

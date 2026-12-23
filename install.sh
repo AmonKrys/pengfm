@@ -239,5 +239,5 @@ with open(out_path, "w", encoding="utf-8") as f:
     f.write(content)
 PY
 
-echo "PengFM 0.4.0 installed to: $MOD_DIR"
+echo "PengFM 0.4.1 installed to: $MOD_DIR"
 echo "Launcher settings synced to: $SETTINGS_FILE"

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! GTA VI 1.0.2.1 RadioStationManager injection and live vehicle/radio/3D-camera state sampling.
+//! Title build 1.0.2.1 RadioStationManager injection and live vehicle/radio/3D-camera state sampling.
+//!
+//! Derived from PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later).
 //!
 //! Uses the game's built-in silent station template (`0xC774FDE1`) constructed via
 //! `TITLE_ALLOCATE` (`0x4F97130`), constructor (`0x1984410`), and initializer (`0x242ECB0`).
