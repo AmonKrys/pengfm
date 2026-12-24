@@ -30,7 +30,7 @@ printf 'PengFM 0.5.2 | %s | %s\n' "$(date -Is)" "$(uname -sm)"
 for cmd in cargo rustc readelf awk sha256sum mktemp; do
     command -v "$cmd" >/dev/null || fail "Ferramenta ausente: $cmd. No CachyOS: sudo pacman -S --needed base-devel rustup binutils util-linux"
 done
-for file in Cargo.toml Cargo.lock rust-toolchain.toml mod.toml icon.svg LICENSE README.md assets/logo.png; do
+for file in Cargo.toml Cargo.lock rust-toolchain.toml mod.toml icon.svg LICENSE README.md assets/logo.png THIRD_PARTY_NOTICES.md CHANGELOG.md ROADMAP.md docs/GUIDE.md images/banner.svg; do
     [[ -s "$file" ]] || fail "Arquivo ausente/vazio: $file"
 done
 export CARGO_TARGET_DIR="$ROOT/target"
@@ -57,7 +57,11 @@ STAGE=$(mktemp -d "$ROOT/.pengfm-stage.XXXXXX")
 mkdir "$STAGE/pengfm"
 cp -- "$BIN" mod.toml icon.svg LICENSE README.md "$STAGE/pengfm/"
 cp -- assets/logo.png "$STAGE/pengfm/icon.png"
-(cd "$STAGE/pengfm" && sha256sum libpengfm.so mod.toml icon.svg icon.png LICENSE README.md) > "$STAGE/.build-ok"
+cp -- THIRD_PARTY_NOTICES.md CHANGELOG.md ROADMAP.md "$STAGE/pengfm/"
+mkdir -p -- "$STAGE/pengfm/docs" "$STAGE/pengfm/images"
+cp -- docs/GUIDE.md "$STAGE/pengfm/docs/"
+cp -- images/banner.svg "$STAGE/pengfm/images/"
+(cd "$STAGE/pengfm" && sha256sum libpengfm.so mod.toml icon.svg icon.png LICENSE README.md THIRD_PARTY_NOTICES.md CHANGELOG.md ROADMAP.md docs/GUIDE.md images/banner.svg) > "$STAGE/.build-ok"
 (cd "$STAGE/pengfm" && sha256sum -c ../.build-ok)
 mkdir -p dist
 rm -rf -- dist/pengfm
