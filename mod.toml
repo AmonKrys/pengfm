@@ -1,7 +1,7 @@
 name = "PengFM"
 version = "0.5.2"
 author = "krys"
-description = "Your music. Your radio. Native offline local music in the title's vehicle radio wheel, with contextual controls, album art, approximate -12 LUFS leveling, 3D exterior acoustics and live spectrum."
+description = "Local music radio for the title's vehicle radio wheel. Offline playback, contextual controls, album art, approximate -12 LUFS leveling, exterior vehicle acoustics and live spectrum."
 library = "libpengfm.so"
 abi = "1.6"
 enabled = false
