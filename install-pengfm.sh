@@ -3,8 +3,8 @@
 # Requires no Rust toolchain and no Python. Verifies SHA-256 and archive entries before installing.
 #
 # Usage:
-#   ./install-pengfm.sh [--tag v0.4.0]
-#   ./install-pengfm.sh --archive /path/to/pengfm-v0.4.0-linux-x86_64.tar.gz
+#   ./install-pengfm.sh [--tag v0.5.3]
+#   ./install-pengfm.sh --archive /path/to/pengfm-v0.5.3-linux-x86_64.tar.gz
 set -eu
 
 REPO="${PENGFM_REPO:-AmonKrys/pengfm}"
@@ -176,7 +176,8 @@ printf 'PengFM installed to: %s\n' "$DEST"
 printf 'Enable it in PengVIn Launcher -> Mods -> PengFM.\n'
 printf 'Default music folder: %s/music\n' "$DATA_DIR"
 
-# Optional graphical folder picker if running in a desktop session.
+# Optional graphical folder picker when the installer is run from a source
+# checkout. The picker script is not bundled in the prebuilt archive.
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
     if [ -x "$SCRIPT_DIR/scripts/pengfm-folder.sh" ]; then

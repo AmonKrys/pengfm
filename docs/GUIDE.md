@@ -1,6 +1,6 @@
 # PengFM — User and technical guide
 
-Linux x86-64 PengVIn preview build (ABI 1.6, title 1.0.2.1). Rust local audio, no mandatory external runtime. Based on PengFM 0.4.1; original radio registration, DSP, cover art, playlist, FFT and offline decoding retained.
+Linux x86-64 PengVIn mod release (ABI 1.6, supported title build 1.0.2.1). Rust local audio, no mandatory external runtime. Based on PengFM 0.4.1; original radio registration, DSP, cover art, playlist, FFT and offline decoding retained.
 
 ## CachyOS / Arch
 
@@ -17,7 +17,7 @@ bash configurar.sh
 
 For custom folders, use the manager, choose the library, verify file counts, save and start the game. It requests the stable Custom preset for the next initialization. The mod will attempt to confirm that preset in PengVIn before consuming the marker. If it cannot, select Custom in the launcher. A configured station name and logo take effect at startup. Existing PengVIn playback settings remain managed by the launcher/in-game Mods menu.
 
-## Build troubleshooting (0.5.2)
+## Build troubleshooting (0.5.3)
 
 Run `bash compilar.sh` in the extracted project. A successful run prints `PASS` and the path to `dist/pengfm/libpengfm.so`. A failed run prints `FAIL: fase=... codigo=...` and records Cargo output in `compile.log`. Do not run `instalar.sh` after a failed build. Use `bash coletar-logs.sh` to package the compile log even when the mod never loaded, or send `compile.log` directly. `--locked` is deliberately retained; tests are not skipped. The package has no bundled Rust compiler.
 
@@ -52,9 +52,10 @@ Logs are in `<mods>/.pengvin/data/pengfm/pengfm-diagnostics.log` (4 MiB rotation
 
 ## Compatibility / limitations
 
-- Existing station registration is exclusive; **do not enable with other custom radio mods**, including Spotify Radio, Custom Radio, Vice/VISE radio extensions and other mods altering the station table.
+- Existing station registration is exclusive; **do not enable with other custom radio mods**, including Spotify Radio, non-stop-pop, Nightwave Plaza, Custom Radio, YTMusic Radio, nubston-radio-manager, skyline (radio), Vice/VISE radio extensions and other mods altering the station table.
+- Hotkey overlaps documented for the catalog: HOME/END may overlap with variable-weather, fp-seat-height (Right Alt + Home/End) and manual-6 (manual mode); HOME with x3gps; Numpad 1–5 with florinida-fr; Ctrl+M with manual-6; and ]/[ with villain-fps. Pause, Home and End are also Custom Radio playback defaults while its station is selected (covered by the Custom Radio conflict). RB may overlap with brake-check (Flash-to-pass, which can be disabled in Brake Check) and with other mods' contextual RB + D-Pad/RSB chords while the radio wheel is open with PengFM highlighted.
 - VISE is not required. The original build guard and title hook signatures are retained. This is not a RAGE mixer replacement. Windows-specific audio hooks are not used by PengFM. The SDK APU tap lacks a documented stream identity suitable for selective radio replacement; no speculative mixer hook is installed.
 - Spotify/MPRIS/PipeWire capture, YouTube Music, Apple Music, Plex, Jellyfin, online radio, multiple independent wheel stations, native world emitters, mobile app and high-quality resampling are not implemented in this package. Do not interpret the manager as a streaming client.
-- Local CachyOS testing: 31 Rust unit tests passed; RB/LB and seek-through-end were confirmed in gameplay. The 12 Python tests cover the manager and simulated Cargo packaging. Public CI, Clippy and the Ubuntu 22.04 GLIBC gate must pass before a new release. No prebuilt library is included in this source tree.
+- Published 0.5.3 CI verification: 32 Rust tests and 19 Python tests passed, together with Clippy, the release build and ELF/GLIBC checks. Historical local CachyOS testing of 0.5.2 confirmed 31 Rust tests plus RB/LB and seek-through-end in gameplay; those results do not replace runtime testing of 0.5.3 in each environment. Prebuilt packages are distributed separately from this source tree.
 
 Original PengFM licensing: GPL-3.0-or-later. `title.rs`, `wheel.rs`, and `metadata.rs` derive from PengVIn bundled Spotify Radio under GPL-3.0-or-later. See the [third-party notices](../THIRD_PARTY_NOTICES.md) for provenance and reference material.

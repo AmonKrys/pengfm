@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.3 (unreleased)
+## 0.5.3 (published 2026-12-24)
 
 - Guard station-label FFI callbacks against Rust unwinding and null register pointers.
 - Reject null registers in the metadata hook.
