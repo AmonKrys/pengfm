@@ -15,3 +15,9 @@ This reference is not a dependency, endorsement, license grant, or assertion of 
 The supplied Lafy 1.3.5 archive and local PengFM 0.5.2 source snapshot were compared: 53 Lafy native source/header files were screened against PengFM Rust source for exact whitespace-normalized non-comment lines of at least 45 characters. No matches were detected by that limited check. The local PengFM logo and SVG matched the supplied PengFM 0.4.1 baseline by SHA-256, not the screened Lafy graphic/binary assets. The architectures inspected differ (PengVIn SDK and Rust local playback versus Windows-specific C++ hooks and audio paths). These observations do not establish independent authorship or exclude translated/adapted code, particularly in the earlier 0.4.1 baseline.
 
 Do not import or translate unlicensed third-party code, artwork or binaries. Resolve any identified derivative material by obtaining compatible permission or replacing it with a documented independent implementation before release. A clean CI checks build quality, not intellectual-property clearance.
+
+## 0.5.3 release review
+
+The community catalog snapshot c7b5012da requires written upstream permission for material from unlicensed or restrictively licensed upstream projects. No such permission for Lafy Music or its unlicensed upstream base is documented in this repository. The earlier textual comparison is limited and does not establish independent authorship. The reference must not be described as cleared; submission requires resolving whether any protected implementation or assets were adapted and obtaining applicable permission if required.
+
+The existing pre-boot register hooks are retained because a shared Win64 detour requires the full original function contract and coexistence testing. Build validation does not establish runtime hook coexistence or safe hot unloading.

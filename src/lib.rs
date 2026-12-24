@@ -130,7 +130,7 @@ impl NativeMod for PengFmMod {
         host.log(
             LogLevel::Info,
             &format!(
-                "PengFM 0.5.2 initialized (station='{}', folder={})",
+                concat!("PengFM ", env!("CARGO_PKG_VERSION"), " initialized (station='{}', folder={})"),
                 cfg.station_name,
                 music_dir.display()
             ),

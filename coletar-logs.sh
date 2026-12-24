@@ -10,6 +10,6 @@ for FILE in pengfm-diagnostics.log pengfm-diagnostics.previous.log; do
 done
 [[ ! -f "$ROOT/compile.log" ]] || cp -- "$ROOT/compile.log" "$STAGE/"
 OUT="$ROOT/pengfm-logs-$(date +%Y%m%d-%H%M%S)-$$.tar.gz"
-printf 'PengFM 0.5.2\nLogs podem conter nomes de arquivos e caminhos locais.\n' > "$STAGE/README.txt"
+printf 'PengFM 0.5.3\nLogs podem conter nomes de arquivos e caminhos locais.\n' > "$STAGE/README.txt"
 tar -czf "$OUT" -C "$STAGE" .
 echo "$OUT"
