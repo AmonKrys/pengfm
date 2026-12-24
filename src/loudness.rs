@@ -18,7 +18,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
-/// Target integrated loudness matching Lafy Music's default (`level_target = -12 LUFS`).
+/// PengFM target integrated loudness in LUFS.
 pub const TARGET_LUFS: f32 = -12.0;
 const MIN_GAIN_DB: f32 = -12.0;
 const MAX_GAIN_DB: f32 = 9.0;
