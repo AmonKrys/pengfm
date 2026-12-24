@@ -1,6 +1,6 @@
 # PengFM 0.5.2 — controles e revisão UX/UI
 
-Referências: PengFM 0.5.1 e Lafy Music 1.3.5, especialmente `src/plugin.cpp` (controles, contexto, scrub e volume) e `src/overlay.cpp` (informações na roda). Nenhum binário ou código Windows do Lafy incluído.
+Base: PengFM 0.5.1. Referências funcionais e limitações de procedência registradas em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 | Problema | Alteração |
 |---|---|
@@ -16,4 +16,4 @@ Referências: PengFM 0.5.1 e Lafy Music 1.3.5, especialmente `src/plugin.cpp` (c
 | Texto de artista colidindo com tempo | Reserva largura para duração; oculta texto quando não cabe. |
 | Instruções divergentes do comportamento | README e descrições atualizados. |
 
-Testes Rust adicionados para bordas RB/LB, consumo até liberação, seleção destacada, travessia do fim e reversibilidade do shuffle. Não executados neste ambiente (sem Cargo/rustc). Testes Python de empacotamento e gerenciador são executados separadamente; Cargo simulado não prova compilação. As coordenadas e o funcionamento da roda, callbacks de controle, busca do codec e áudio efetivo precisam ser testados no jogo. Não há paridade com o backend RAGE nem serviços de streaming do Lafy. Não se instala detour Windows especulativo.
+Testes Rust adicionados para bordas RB/LB, consumo até liberação, seleção destacada, travessia do fim e reversibilidade do shuffle. Não executados neste ambiente (sem Cargo/rustc). Testes Python de empacotamento e gerenciador são executados separadamente; Cargo simulado não prova compilação. As coordenadas e o funcionamento da roda, callbacks de controle, busca do codec e áudio efetivo precisam ser testados no jogo. Não há paridade com backends de áudio Windows nem serviços de streaming. Não se instala detour Windows especulativo.
