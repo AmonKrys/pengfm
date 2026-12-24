@@ -56,7 +56,7 @@ const EXIT_MODES: &[&str] = &["3D exterior acoustics (muffled)", "Pause on vehic
 const ICON_MODES: &[&str] = &["Album art (fallback to logo)", "Always PengFM logo"];
 const CARD_MODES: &[&str] = &["On track change", "Always visible", "Off"];
 
-// Lafy Music exact repeat timings
+// Transport repeat timing constants
 const SCRUB_REPEAT_NS: u64 = 250_000_000; // 0.25s (4 Hz)
 const SCRUB_BANNER_NS: u64 = 1_200_000_000; // show [MM:SS / MM:SS] on native wheel line for 1.2s
 const VOL_FIRST_DELAY_NS: u64 = 450_000_000; // 0.45s initial hold delay
@@ -92,7 +92,7 @@ struct PengFmMod {
     show_spectrum: AtomicBool,
     manual_card_at_ns: AtomicU64,
     last_scrub_at_ns: AtomicU64,
-    // Live input state for Lafy-style gamepad & numpad controls
+    // Live input state for contextual gamepad and numpad controls
     track_controls_ready: AtomicBool,
     direct_keys_held: AtomicU32,
     radio_active: AtomicBool,
@@ -349,7 +349,7 @@ impl NativeMod for PengFmMod {
         self.player
             .load_initial(music_dir, recursive, shuffle, repeat_one);
 
-        // Lafy Music keyboard defaults (all remappable in Pause -> Settings -> PengVIn -> Mods).
+        // Default keyboard bindings (all remappable in Pause -> Settings -> PengVIn -> Mods).
         let actions = host.actions();
         let registered = actions
             .action("next_track", "Next track")
@@ -424,7 +424,7 @@ impl NativeMod for PengFmMod {
             .default_key(KeyChord::new(VK_M, MOD_CTRL))
             .on_trigger(on_show_card, user);
 
-        // Remappable Lafy numpad transport bindings.
+        // Remappable numpad transport bindings.
         let registered = actions
             .action("numpad_next", "Next track (Numpad)")
             .description("Skip to the next track using the numpad.")
@@ -547,7 +547,7 @@ impl NativeMod for PengFmMod {
 
         // Held-key scrubbing (Numpad 3 forward / Numpad 1 rewind).
         if !state.paused && !state.cinematic && self.host.input().window_focused() {
-            self.poll_lafy_scrub(should_play);
+            self.poll_keyboard_seek(should_play);
         } else {
             self.key_scrub_next_ns.store(0, Ordering::Relaxed);
         }
@@ -688,7 +688,7 @@ impl NativeMod for PengFmMod {
         self.pad_hold_mask[idx].store(hold, Ordering::Release);
         let mut consumed = hold;
 
-        // 2. Lafy scrubbing (open wheel + RT = forward, LT = rewind):
+        // 2. Radio-wheel seeking (open wheel + RT = forward, LT = rewind):
         //    half trigger (0.12..0.78) = 1s steps; full trigger (>0.78) = 5s steps; repeats at 4 Hz.
         let scrub_hold = wheel_open && ((pad.right_trigger > 0.12) ^ (pad.left_trigger > 0.12));
         if scrub_hold {
@@ -717,7 +717,7 @@ impl NativeMod for PengFmMod {
             pad.right_trigger = 0.0; pad.left_trigger = 0.0;
         }
 
-        // 3. Lafy wheel volume (on open FM wheel, no LB/RB held):
+        // 3. Radio-wheel volume (on open FM wheel, no LB/RB held):
         //    Y = Volume +5%, B = Volume -5% (immediate first step, 0.45s delay, then 0.12s repeat).
         let shoulders_held = pad.buttons & (PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER) != 0;
         let wheel_vol_up = wheel_open && !shoulders_held && (hold & PAD_Y != 0);
@@ -785,7 +785,7 @@ impl PengFmMod {
         metadata::publish(WheelMetadata::default());
         overlay::publish(OverlaySnapshot { paused: true, ..OverlaySnapshot::default() });
     }
-    fn poll_lafy_scrub(&self, active: bool) {
+    fn poll_keyboard_seek(&self, active: bool) {
         let input = self.host.input();
         let now = now_ns();
 
