@@ -1,0 +1,69 @@
+name: Publish community catalog PR
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      submit:
+        required: true
+        type: boolean
+    secrets:
+      GTAHUB_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable published version (x.y.z)
+        required: true
+        type: string
+      submit:
+        description: Push and open PR (unchecked = dry run)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pengfm-community-catalog
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare validated catalog update
+        env:
+          VERSION: ${{ inputs.version }}
+          SUBMIT: ${{ inputs.submit }}
+          ENABLED: ${{ vars.PENGFM_CATALOG_AUTO }}
+          RULES_SHA: ${{ vars.PENGFM_CATALOG_RULES_SHA256 }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git clone --single-branch --branch main https://git.gtahub.st/pengvin-community/pengvin-community-mods.git "$RUNNER_TEMP/community"
+          cd "$RUNNER_TEMP/community"
+          RULES="$(sha256sum AGENTS.md CONTRIBUTING.md .gitea/PULL_REQUEST_TEMPLATE.md | sha256sum | cut -d' ' -f1)"
+          echo "Current community rules SHA-256: $RULES"
+          if [[ "$SUBMIT" == true ]]; then
+            [[ "$ENABLED" == true && "$RULES_SHA" == "$RULES" ]] || { echo "Submission disabled or community rules changed. Review current rules and configure variables."; exit 1; }
+          fi
+          git switch -c "update/pengfm-v$VERSION"
+          python3 "$GITHUB_WORKSPACE/scripts/update-community-catalog.py" "$VERSION" "$PWD"
+          git diff --check
+          git diff --stat
+      - name: Push fork branch and open review request
+        if: inputs.submit
+        env:
+          VERSION: ${{ inputs.version }}
+          GTAHUB_TOKEN: ${{ secrets.GTAHUB_TOKEN }}
+        run: python3 scripts/submit-community-pr.py "$VERSION" "$RUNNER_TEMP/community"

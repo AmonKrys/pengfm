@@ -2,9 +2,17 @@ name: Release Linux x86-64 Prebuilt
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*"
+    paths:
+      - Cargo.toml
+      - .github/workflows/release.yml
   workflow_dispatch:
+
+concurrency:
+  group: pengfm-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -13,24 +21,64 @@ jobs:
   build-linux-x86_64:
     # Ubuntu 22.04 ships glibc 2.35, ensuring compatibility across Debian 12+, Ubuntu 22.04+,
     # Fedora, Arch, SteamOS/Bazzite, openSUSE, and the official PengVIn <= GLIBC_2.38 rule.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
-
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Plan immutable release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import re; s=open("Cargo.toml").read(); v=re.search(r"(?m)^version = \"([0-9]+\.[0-9]+\.[0-9]+)\"$",s); assert v; print(v.group(1))')"
+          TAG="v$VERSION"
+          COMMIT="$(git rev-parse HEAD)"
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main || { echo "Release must come from main"; exit 1; }
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$TAG" ]]; then
+            echo "Tag does not match manifest"; exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release.json" 2> "$RUNNER_TEMP/release-error"; then
+            if jq -e '.draft == false and .prerelease == false' "$RUNNER_TEMP/release.json" >/dev/null; then
+              echo "Release $TAG already exists; nothing to publish."
+              echo "build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Existing draft/prerelease requires manual review"; exit 1
+          elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/release-error"; then
+            cat "$RUNNER_TEMP/release-error" >&2; exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ "$(git rev-parse "$TAG^{commit}")" == "$COMMIT" ]] || { echo "Existing tag points elsewhere"; exit 1; }
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
 
       - name: Install pinned Rust toolchain
+        if: steps.plan.outputs.build == 'true'
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
           components: clippy
 
       - name: Install Python for validation
+        if: steps.plan.outputs.build == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Validate manifests and packaging
+        if: steps.plan.outputs.build == 'true'
         run: |
           for f in compilar.sh instalar.sh configurar.sh coletar-logs.sh install.sh; do bash -n "$f"; done
           sh -n install-pengfm.sh
@@ -39,6 +87,7 @@ jobs:
           python3 -m unittest discover -s tests
 
       - name: Run unit tests and clippy
+        if: steps.plan.outputs.build == 'true'
         env:
           CARGO_INCREMENTAL: "0"
           RUSTFLAGS: "-C target-cpu=x86-64"
@@ -47,12 +96,14 @@ jobs:
           cargo clippy --release --locked --all-targets -- -D warnings
 
       - name: Build release cdylib
+        if: steps.plan.outputs.build == 'true'
         env:
           CARGO_INCREMENTAL: "0"
           RUSTFLAGS: "-C target-cpu=x86-64"
         run: cargo build --release --locked
 
       - name: Verify ELF hygiene and GLIBC <= 2.35
+        if: steps.plan.outputs.build == 'true'
         run: |
           set -euo pipefail
           SO="target/release/libpengfm.so"
@@ -87,10 +138,11 @@ jobs:
           PY
 
       - name: Package deterministic release archive
+        if: steps.plan.outputs.build == 'true'
         id: pkg
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME:-dev}"
+          TAG="${{ steps.plan.outputs.tag }}"
           ASSET="pengfm-${TAG}-linux-x86_64.tar.gz"
           STAGE="dist/pengfm"
           rm -rf dist
@@ -118,6 +170,7 @@ jobs:
           echo "Packaged $ASSET ($SIZE bytes, sha256=$SHA)"
 
       - name: Upload build artifacts
+        if: steps.plan.outputs.build == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: pengfm-linux-x86_64
@@ -125,18 +178,37 @@ jobs:
             dist/*.tar.gz
             dist/SHA256SUMS
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/${{ steps.pkg.outputs.asset }}
-            dist/SHA256SUMS
-          body: |
-            ## PengFM ${{ github.ref_name }} (Linux x86-64, GLIBC <= 2.35)
+      - name: Publish GitHub Release without overwriting
+        if: steps.plan.outputs.build == 'true'
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+          ASSET: ${{ steps.pkg.outputs.asset }}
+          SHA: ${{ steps.pkg.outputs.sha256 }}
+          SIZE: ${{ steps.pkg.outputs.size }}
+        run: |
+          set -euo pipefail
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ "$(git rev-parse "$TAG^{commit}")" == "$COMMIT" ]]
+          else
+            git tag "$TAG" "$COMMIT"
+            git push origin "refs/tags/$TAG:refs/tags/$TAG"
+          fi
+          printf 'PengFM %s (Linux x86-64, GLIBC <= 2.35)\n\n- Asset: %s\n- SHA-256: %s\n- Size: %s bytes\n- Commit: %s\n' "$TAG" "$ASSET" "$SHA" "$SIZE" "$COMMIT" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$TAG" "dist/$ASSET" dist/SHA256SUMS --verify-tag --draft --title "PengFM $TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$TAG" --draft=false
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
-            - **Asset:** `${{ steps.pkg.outputs.asset }}`
-            - **SHA-256:** `${{ steps.pkg.outputs.sha256 }}`
-            - **Size:** `${{ steps.pkg.outputs.size }}` bytes
-
-            Compatible with Debian 12+, Ubuntu 22.04+, Fedora, Arch, CachyOS, SteamOS, Bazzite, and openSUSE.
+  community-catalog:
+    needs: build-linux-x86_64
+    if: needs.build-linux-x86_64.outputs.published == 'true' && vars.PENGFM_CATALOG_AUTO == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-catalog.yml
+    with:
+      version: ${{ needs.build-linux-x86_64.outputs.version }}
+      submit: true
+    secrets:
+      GTAHUB_TOKEN: ${{ secrets.GTAHUB_TOKEN }}
