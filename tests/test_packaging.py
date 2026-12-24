@@ -73,6 +73,16 @@ esac
         self.assertEqual((data/'song.mp3').read_bytes(),b'my music')
         self.assertFalse(list(self.mods.parent.glob('.pengfm-install.*')))
 
+    def test_provenance_documents_are_installed_and_verified(self):
+        self.assert_pass(self.run_script('compilar.sh'))
+        docs = ('THIRD_PARTY_NOTICES.md', 'CHANGELOG.md', 'ROADMAP.md', 'docs/GUIDE.md', 'images/banner.svg')
+        self.assert_pass(self.run_script('instalar.sh', self.mods))
+        for name in docs:
+            self.assertEqual((self.mods/'pengfm'/name).read_bytes(), (self.root/name).read_bytes())
+        (self.root/'dist/pengfm/THIRD_PARTY_NOTICES.md').write_text('tampered')
+        self.assertNotEqual(self.run_script('instalar.sh', self.mods).returncode, 0)
+        self.assertEqual((self.mods/'pengfm/THIRD_PARTY_NOTICES.md').read_bytes(), (self.root/'THIRD_PARTY_NOTICES.md').read_bytes())
+
     def test_tampered_binary_or_manifest_is_refused(self):
         self.assert_pass(self.run_script('compilar.sh'))
         (self.root/'dist/pengfm/libpengfm.so').write_bytes(b'bad')
