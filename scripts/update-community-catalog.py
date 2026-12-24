@@ -53,7 +53,15 @@ def replace_entry(text, old, new):
     return output
 
 
-def prepare(version, root):
+def metadata(version, repo_root):
+    catalog = repo_root / "catalog.json"
+    current = entry(json.loads(catalog.read_text(encoding="utf-8"))["mods"])
+    require(current["version"] == version, "Current catalog version mismatch")
+    require(current["library"] == "libpengfm.so" and current["license"] == "GPL-3.0-or-later", "Current catalog metadata mismatch")
+    return current
+
+
+def prepare(version, root, repo_root=None):
     require(re.fullmatch(r"\d+\.\d+\.\d+", version), "Stable x.y.z version required")
     p = root / "catalog.json"
     text = p.read_text(encoding="utf-8")
@@ -119,9 +127,11 @@ def prepare(version, root):
             require(members["mod.toml"].size < 65536, "Oversized manifest")
             manifest = tomllib.loads(t.extractfile(members["mod.toml"]).read().decode())
             require(manifest["version"] == version and manifest["enabled"] is False and manifest["library"] == old["library"], "Packaged manifest mismatch")
+    current = metadata(version, repo_root or Path(__file__).resolve().parents[1])
+    require(current["license"] == source["license"], "Current catalog license mismatch")
     updated = dict(old)
     for k in ("version", "summary", "description", "hotkeys", "notes"):
-        updated[k] = source[k]
+        updated[k] = current[k]
     updated["notes"] = updated["notes"].replace(" Source-only until a matching verified prebuilt is released.", "")
     updated["source"] = f"https://github.com/{REPO}/tree/{commit}"
     updated["prebuilt"] = dict(repo=REPO, tag=tag, asset=asset_name, sha256=digest[7:], size=count)

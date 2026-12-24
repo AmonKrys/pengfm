@@ -20,11 +20,12 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def api(path, token, payload=None):
+def api(path, token, payload=None, method=None):
     req = urllib.request.Request(HOST+"/api/v1/"+path,
         data=None if payload is None else json.dumps(payload).encode(),
         headers={"Authorization": "token "+token, "Accept": "application/json",
-                 "Content-Type": "application/json", "User-Agent": "PengFM-catalog"})
+                 "Content-Type": "application/json", "User-Agent": "PengFM-catalog"},
+        method=method)
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             return None
@@ -33,6 +34,15 @@ def api(path, token, payload=None):
             return json.load(r)
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"GTA HUB API HTTP {e.code}: {path}") from None
+
+
+def enable_maintainer_edits(pr, token):
+    if pr.get("allow_maintainer_edit"):
+        return
+    updated = api(f"repos/{UPSTREAM}/pulls/{pr['number']}", token,
+                  {"allow_maintainer_edit": True}, method="PATCH")
+    require(updated.get("allow_maintainer_edit") is True,
+            "Could not enable maintainer edits on the existing PR")
 
 
 def submit(version, root):
@@ -55,8 +65,9 @@ def submit(version, root):
     git("config", "user.name", "Krys")
     git("config", "user.email", "pengfm-catalog[bot]@users.noreply.github.com")
     git("remote", "add", "fork", HOST+"/"+FORK+".git")
+    message = "pengfm: update to v"+version
     git("add", "--", "catalog.json")
-    git("commit", "-m", "pengfm: update to v"+version)
+    git("commit", "-m", message)
     with tempfile.TemporaryDirectory() as tmp:
         askpass = Path(tmp)/"askpass"
         askpass.write_text('#!/bin/sh\ncase "$1" in *Username*) printf "%s\\n" Krys;; *Password*) printf "%s\\n" "$GTAHUB_TOKEN";; *) exit 1;; esac\n')
@@ -65,7 +76,17 @@ def submit(version, root):
         remote = git("-c", "credential.helper=", "-c", "http.followRedirects=false", "ls-remote", "--heads", "fork", "refs/heads/"+branch, env=env)
         if remote:
             git("-c", "credential.helper=", "-c", "http.followRedirects=false", "fetch", "fork", "refs/heads/"+branch, env=env)
-            require(git("rev-parse", "HEAD^{tree}") == git("rev-parse", "FETCH_HEAD^{tree}"), "Fork branch already exists with different contents; review manually")
+            if git("rev-parse", "HEAD^{tree}") == git("rev-parse", "FETCH_HEAD^{tree}"):
+                print("Fork branch already up to date")
+            else:
+                changed = git("diff", "--name-only", "FETCH_HEAD", "HEAD").splitlines()
+                require(changed == ["catalog.json"], "Fork branch differs in unexpected files; review manually")
+                updated = git("commit-tree", "HEAD^{tree}", "-p", "FETCH_HEAD", "-m", message)
+                require(git("diff", "--name-only", "FETCH_HEAD", updated).splitlines() == ["catalog.json"],
+                        "Fork branch update would change unexpected files")
+                git("update-ref", "refs/heads/"+branch, updated)
+                git("-c", "credential.helper=", "-c", "http.followRedirects=false", "push", "fork", updated+":refs/heads/"+branch, env=env)
+                print("Updated fork branch: "+updated)
         else:
             git("-c", "credential.helper=", "-c", "http.followRedirects=false", "push", "fork", "HEAD:refs/heads/"+branch, env=env)
     for page in range(1, 101):
@@ -73,6 +94,7 @@ def submit(version, root):
         for pr in prs:
             h = pr.get("head") or {}
             if h.get("ref") == branch and (h.get("repo") or {}).get("full_name", "").casefold() == FORK.casefold() and (pr.get("base") or {}).get("ref") == "main":
+                enable_maintainer_edits(pr, token)
                 print("Existing PR: "+pr["html_url"])
                 return
         if len(prs) < 50:
@@ -87,7 +109,8 @@ def submit(version, root):
             "\nSize: "+str(pre["size"])+" bytes"+
             "\n\nThe release workflow checks locked builds, tests, Clippy, ELF exports and GLIBC <= 2.35. Attribution and provenance notes remain in the source. Maintainer review is required; this does not certify legal clearance or runtime compatibility.")
     pr = api("repos/"+UPSTREAM+"/pulls", token, dict(
-        title="pengfm: update to v"+version, body=body, base="main", head="Krys:"+branch))
+        title="pengfm: update to v"+version, body=body, base="main", head="Krys:"+branch,
+        allow_maintainer_edit=True))
     print("Opened PR: "+pr["html_url"])
 
 

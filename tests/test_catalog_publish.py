@@ -50,6 +50,11 @@ class CatalogTests(unittest.TestCase):
         self.path = self.root / "catalog.json"
         self.original = json.dumps({"mods": [OTHER], "linked": [OLD]}, indent=2) + "\n"
         self.path.write_text(self.original)
+        self.main = dict(SOURCE, summary="Local music radio",
+                         notes="Updated notice. No F9 binding. Source-only until a matching verified prebuilt is released.")
+        self.source_root = self.root / "source"
+        self.source_root.mkdir()
+        (self.source_root / "catalog.json").write_text(json.dumps({"mods": [self.main]}))
         self.payload = archive()
         self.asset_url = "https://github.com/AmonKrys/pengfm/releases/download/v0.5.3/pengfm-v0.5.3-linux-x86_64.tar.gz"
 
@@ -77,21 +82,32 @@ class CatalogTests(unittest.TestCase):
 
     def test_updates_only_pengfm_and_pins_release(self):
         with patch.object(update, "fetch", self.mock_fetch):
-            update.prepare(VERSION, self.root)
+            update.prepare(VERSION, self.root, self.source_root)
         doc = json.loads(self.path.read_text())
         self.assertEqual(doc["mods"], [OTHER])
         m = doc["linked"][0]
         self.assertEqual(m["version"], VERSION)
         self.assertTrue(m["source"].endswith(COMMIT))
+        self.assertEqual(m["summary"], "Local music radio")
+        self.assertEqual(m["notes"], "Updated notice. No F9 binding.")
         self.assertEqual(m["prebuilt"]["size"], len(self.payload))
         self.assertEqual(m["prebuilt"]["sha256"], hashlib.sha256(self.payload).hexdigest())
         self.assertNotIn("Source-only", m["notes"])
+
+    def test_rejects_mismatched_current_catalog_without_edit(self):
+        bad = self.root / "bad-source"
+        bad.mkdir()
+        (bad / "catalog.json").write_text(json.dumps({"mods": [dict(self.main, version="0.5.2")]}))
+        with patch.object(update, "fetch", self.mock_fetch):
+            with self.assertRaisesRegex(ValueError, "Current catalog version mismatch"):
+                update.prepare(VERSION, self.root, bad)
+        self.assertEqual(self.path.read_text(), self.original)
 
     def test_wrong_packaged_version_rejected_without_edit(self):
         self.payload = archive(MANIFEST.replace(b"0.5.3", b"0.5.2"))
         with patch.object(update, "fetch", self.mock_fetch):
             with self.assertRaisesRegex(ValueError, "Packaged manifest mismatch"):
-                update.prepare(VERSION, self.root)
+                update.prepare(VERSION, self.root, self.source_root)
         self.assertEqual(self.path.read_text(), self.original)
 
     def test_corrupt_download_rejected_without_edit(self):
@@ -101,19 +117,19 @@ class CatalogTests(unittest.TestCase):
             return self.mock_fetch(url)
         with patch.object(update, "fetch", corrupt):
             with self.assertRaisesRegex(ValueError, "hash mismatch"):
-                update.prepare(VERSION, self.root)
+                update.prepare(VERSION, self.root, self.source_root)
         self.assertEqual(self.path.read_text(), self.original)
 
     def test_refuses_downgrade_without_network(self):
         with patch.object(update, "fetch", side_effect=AssertionError("network")):
             with self.assertRaisesRegex(ValueError, "Version must increase"):
-                update.prepare("0.4.0", self.root)
+                update.prepare("0.4.0", self.root, self.source_root)
 
     def test_refuses_duplicate_linked_entries(self):
         self.path.write_text(json.dumps({"mods": [OTHER], "linked": [OLD, OLD]}))
         with patch.object(update, "fetch", side_effect=AssertionError("network")):
             with self.assertRaisesRegex(ValueError, "exactly one"):
-                update.prepare(VERSION, self.root)
+                update.prepare(VERSION, self.root, self.source_root)
 
     def test_submit_requires_secret_before_network(self):
         with patch.dict(submit.os.environ, {"GTAHUB_TOKEN": ""}):
