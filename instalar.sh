@@ -36,7 +36,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p -- "$STAGE/new/docs" "$STAGE/new/images"
-for file in "${FILES[@]}"; do cp -- "$ROOT/dist/pengfm/$file" "$STAGE/new/"; done
+for file in "${FILES[@]}"; do cp -- "$ROOT/dist/pengfm/$file" "$STAGE/new/$file"; done
 (cd "$STAGE/new" && sha256sum "${FILES[@]}") | cmp -s -- "$ROOT/dist/.build-ok" - || fail 'Falha na verificação da cópia.'
 if [[ -e "$MODS/pengfm" ]]; then mv -- "$MODS/pengfm" "$STAGE/old"; fi
 mv -- "$STAGE/new" "$MODS/pengfm"
