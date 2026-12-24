@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.2 — Radio Wheel Edition (unreleased)
+## 0.5.2
 
 - Replace the F9 browser with contextual radio-wheel controls: LB/RB, LT/RT, X and Y/B.
 - Advance to the next track when seeking past the known end; preserve reversible shuffle history.
