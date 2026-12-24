@@ -1,10 +1,62 @@
-# PengFM 0.5.2 — Radio Wheel Edition (experimental)
+<p align="center">
+  <img src="images/banner.svg" alt="PengFM — Your music. Your radio." width="100%">
+</p>
 
-Linux x86-64 PengVIn preview build (ABI 1.6, title 1.0.2.1). Rust local audio, no mandatory external runtime. Based on PengFM 0.4.1; original radio registration, DSP, cover art, playlist, FFT and offline decoding retained.
+<p align="center">
+  <a href="https://github.com/AmonKrys/pengfm/actions/workflows/ci.yml"><img src="https://github.com/AmonKrys/pengfm/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/AmonKrys/pengfm/releases"><img src="https://img.shields.io/github/v/release/AmonKrys/pengfm?label=release" alt="Published release"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20x86--64-0e7490" alt="Linux x86-64">
+  <img src="https://img.shields.io/badge/PengVIn-ABI%201.6%2B-7c3aed" alt="PengVIn ABI 1.6+">
+  <img src="https://img.shields.io/badge/playback-offline-0e7490" alt="Offline">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-475569" alt="GPL-3.0-or-later"></a>
+</p>
 
-## CachyOS / Arch
+<p align="center">
+  <a href="https://github.com/AmonKrys/pengfm/releases">Downloads</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="docs/GUIDE.md">Full guide</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
+</p>
 
-Close the game and launcher before installation or desktop configuration.
+# Your personal radio station
+
+PengFM integrates your local music library directly into the native vehicle radio wheel. No stock stations are replaced. Playback, decoding and metadata processing are offline, with no accounts or external streaming services.
+
+## Features
+
+| Feature | Experience |
+| --- | --- |
+| Native radio wheel | Select PengFM like any other station; control playback with the wheel open. |
+| Your local library | MP3, FLAC, ALAC, AAC, WAV and OGG/Vorbis, including album art and track metadata. |
+| Immersive audio | 3D exterior vehicle muffling, distance attenuation, stereo panning and live spectrum. |
+| Consistent volume | ReplayGain or approximate -12 LUFS normalization, with a 0–200% user gain. |
+| Radio Wheel Edition | Local source switching, reversible shuffle order, seek across track end and persistent playback state. |
+| Library manager | Optional Linux desktop configuration and background library indexing. |
+
+The 0.5.2 source introduces contextual radio-wheel transport in place of the old F9 queue. Check [published releases](https://github.com/AmonKrys/pengfm/releases) for available prebuilt versions; a source version is not a release asset.
+
+## Installation
+
+Close the title and launcher before installation. Use only one custom radio mod at a time.
+
+### PengVIn Launcher (recommended for published builds)
+
+Open Mods → Browse → Sources, add `https://github.com/AmonKrys/pengfm` if needed, then install the available PengFM version and enable it under Installed. The official community catalog may lag behind GitHub releases.
+
+### Linux prebuilt (no Rust required)
+
+Download the installer, inspect it if desired, and run it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/AmonKrys/pengfm/main/install-pengfm.sh -o install-pengfm.sh
+sh install-pengfm.sh
+```
+
+The installer downloads the latest published release and verifies its SHA-256. For an offline archive, verify its SHA-256 against the release's SHA256SUMS before passing it to `sh install-pengfm.sh --archive /path/to/archive.tar.gz`.
+
+### Build from source (CachyOS / Arch)
 
 ```sh
 sudo pacman -S --needed base-devel rustup binutils util-linux python tk
@@ -13,48 +65,41 @@ bash instalar.sh
 bash configurar.sh
 ```
 
-`tk` and Python >= 3.11 are needed only for the desktop manager. `compilar.sh` builds, runs Rust tests, validates ELF and stages `dist/pengfm` only after all phases succeed. A failed attempt invalidates the previous install marker and logs the exact phase and exit code in `compile.log`. Old artifacts, if any, cannot be installed without a new successful build. `instalar.sh` verifies the staged hashes and replaces `mods/pengfm` without a permanent backup. The `.pengvin/data/pengfm` directory (music, configuration, cache) is left intact. Optionally supply the path to your `mods` directory to `instalar.sh` and `coletar-logs.sh`, use `configurar.sh --mods PATH`, or set `PENGVIN_MODS_DIR`.
+Rust is pinned to 1.100.1. Python 3.11+ and Tk are needed only for the optional desktop manager. Build artifacts are staged only after successful checks. Existing music and playback data are preserved by the source installer. See the [full guide](docs/GUIDE.md) for logs, source presets, dependency notes and custom paths.
 
-For custom folders, use the manager, choose the library, verify file counts, save and start the game. It requests the stable Custom preset for the next initialization. The mod will attempt to confirm that preset in PengVIn before consuming the marker. If it cannot, select Custom in the launcher. A configured station name and logo take effect at startup. Existing PengVIn playback settings remain managed by the launcher/in-game Mods menu.
+## Controls
 
-## Build troubleshooting (0.5.2)
+Open the native radio wheel and highlight PengFM. The following controls apply to 0.5.2; earlier releases use different bindings.
 
-Run `bash compilar.sh` in the extracted project. A successful run prints `PASS` and the path to `dist/pengfm/libpengfm.so`. A failed run prints `FAIL: fase=... codigo=...` and records Cargo output in `compile.log`. Do not run `instalar.sh` after a failed build. Use `bash coletar-logs.sh` to package the compile log even when the mod never loaded, or send `compile.log` directly. `--locked` is deliberately retained; tests are not skipped. The package has no bundled Rust compiler.
+| Action | Controller | Keyboard |
+| --- | --- | --- |
+| Next / previous | RB / LB | End / Home, Numpad 6/4, Ctrl+Right/Left |
+| Seek | RT / LT | Ctrl+]/Ctrl+[ or hold Numpad 3/1 |
+| Switch local source | X (if available) | Ctrl+Shift+M |
+| Volume + / − | Y / B | ]/[ or Numpad 8/2 |
+| Pause / resume | — | Pause / Numpad 5 |
+| Shuffle / repeat one | Launcher settings | Ctrl+Shift+S or Numpad * / Ctrl+Shift+R |
+| Now playing | Automatic | Ctrl+M |
 
-## Sources and controls
+The analog stick remains the native station selector. Gamepad controls are contextual and fixed; registered keyboard actions are remappable. The held Numpad 3/1 scrub is fixed. See the [full guide](docs/GUIDE.md) for timing, behavior and limitations.
 
-Place each local genre/playlist in a subfolder of the music directory. Sources are relative folders, not independent station tiles or online services. The analogue stick selects radio stations normally. The optional local source switch uses X only when alternate sources exist. **The F9 browser has been removed.** Open the native radio wheel and highlight PengFM to use the following controls.
+## Compatibility
 
-| Action | Keyboard | Controller (PengFM highlighted) |
-|---|---|---|
-| Next / previous | End / Home (Numpad 6/4); Ctrl+Right / Ctrl+Left | RB / LB (single press, no chord) |
-| Pause / resume | Pause (Numpad 5) | Use keyboard; no shoulder chord |
-| Switch local source | Ctrl+Shift+M | X, if available |
-| Select radio station | Native game controls | Analogue stick (unchanged) |
-| Seek | Ctrl+] / Ctrl+[ or hold Numpad 3/1 | RT/LT, half press 1 s, full press 5 s, repeat every 250 ms |
-| Volume gain (0–200%) | ] / [ (Numpad 8/2) | Y / B |
-| Shuffle / repeat one | Ctrl+Shift+S / Ctrl+Shift+R | Launcher settings |
-| Now playing | Ctrl+M | Automatic on track changes |
+- Linux x86-64; PengVIn ABI 1.6+; title build 1.0.2.1 (1794606036).
+- Release builds target Ubuntu 22.04 with GLIBC ≤ 2.35. The release workflow verifies ELF exports and shared dependencies.
+- Do not enable alongside other custom radio station mods: Spotify Radio, Nightwave Plaza, Custom Radio, YTMusic Radio, nubston-radio-manager, skyline (radio), VISE radio mods or other station-table modifications.
+- HOME/END may overlap with variable-weather, HOME with x3gps, and ]/[ with villain-fps. No F9 binding in 0.5.2.
+- Optional graphical folder picker: zenity, kdialog or yad. The desktop manager uses Python/Tk.
+- No streaming, online radio, high-quality sinc resampling, gapless playback, crossfade or EQ is claimed in this release.
 
-RB/LB are consumed only in the selected PengFM wheel, to avoid conflicts with vehicle and combat controls. Holding a shoulder does not repeat the skip; both shoulders together do nothing. Outside this context, the game receives its normal inputs. Keyboard transport shortcuts require gameplay and focus and do not tune the radio automatically. Previous follows the current playlist order, including wraparound of a shuffled cycle; a rescan or explicit shuffle change can rebuild that order. A single-track source reopens the same track. RT crossing a known end explicitly advances the playlist even when repeat-one is enabled. Unknown durations and rejected decoder seeks remain subject to codec limitations. Native station text retains title and artist; a contextual read-only control panel shows source, progress and gain when there is room outside the wheel viewport. No separate in-game manager is required.
+## Documentation and support
 
-The player restores the last confirmed local library, source and track by path and seeks to the saved position (coarse codec seek may not be exact). It saves periodically and on normal shutdown. The scan worker indexes files in the background every 45 seconds, caches metadata by size/mtime during the session, and discards superseded scan results. Missing/unreadable folders retain the previous valid library. Manual rescan is still available. Actual metadata parsing and decoder availability are separate from the manager's preliminary extension count.
+Read the [user and technical guide](docs/GUIDE.md), [changelog](CHANGELOG.md) and [roadmap](ROADMAP.md). For installed archives, these documents are also available in the [upstream repository](https://github.com/AmonKrys/pengfm).
 
-## Audio and diagnostics
+If a source build fails, check `compile.log`. Run `bash coletar-logs.sh` to collect diagnostics from the source tree. Review logs before posting them; they can include local music paths.
 
-Supports MP3, FLAC, ALAC, AAC, WAV, OGG. Existing PengVIn stereo PCM stream and acoustic simulation retained. ReplayGain or approximate -12 LUFS normalization (first 45 s, 400 ms blocks with 75% overlap; versioned `loudness_cache_v2.toml`); old cache is not removed. No claim of full-track BS.1770 certification or true-peak limiting. The existing linear resampler is retained. The player records successful decoder opens, seek outcomes, source changes, stream acceptance/refusal, scan failures, PCM sample counts and pending queue size. Accepted PCM is not proof of audible playback.
+[Report an issue](https://github.com/AmonKrys/pengfm/issues) with the PengFM version, title build, PengVIn version, reproduction steps and relevant logs.
 
-```sh
-bash coletar-logs.sh
-```
+## License and attribution
 
-Logs are in `<mods>/.pengvin/data/pengfm/pengfm-diagnostics.log` (4 MiB rotation; one previous file). Collector includes those logs and `compile.log` if present, no audio/configuration or tokens. Logs may include local track names and paths; review before sharing. Host startup/hook failures before worker initialization are recorded by PengVIn itself, not necessarily in the mod's log.
-
-## Compatibility / limitations
-
-- Existing station registration is exclusive; **do not enable with other custom radio mods**, including Lafy, Spotify Radio, Custom Radio, Vice/VISE radio extensions and other mods altering the station table.
-- VISE is not required. The original build guard and title hook signatures are retained. This is not a RAGE mixer replacement. Lafy's Windows `XApuEnqueueCommand`/`XApuDequeueResult` hooks need validation in the PengVIn host. The SDK APU tap lacks a documented stream identity suitable for selective radio replacement; no speculative mixer hook is installed.
-- Spotify/MPRIS/PipeWire capture, YouTube Music, Apple Music, Plex, Jellyfin, online radio, multiple independent wheel stations, native world emitters, mobile app and high-quality resampling are not implemented in this package. Do not interpret the manager as a streaming client.
-- Local CachyOS testing: 31 Rust unit tests passed; RB/LB and seek-through-end were confirmed in gameplay. The 12 Python tests cover the manager and simulated Cargo packaging. Public CI, Clippy and the Ubuntu 22.04 GLIBC gate must pass before a new release. No prebuilt library is included in this source tree.
-
-Original PengFM licensing: GPL-3.0-or-later. `title.rs`, `wheel.rs`, and `metadata.rs` derive from PengVIn bundled Spotify Radio under GPL-3.0-or-later. No Lafy source code or indexes are redistributed.
+[GPL-3.0-or-later](LICENSE). `src/title.rs`, `src/wheel.rs` and `src/metadata.rs` derive from PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later). No Lafy source code is redistributed.
