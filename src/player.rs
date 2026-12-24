@@ -740,8 +740,10 @@ fn run_worker(
             Ok(dec) => {
                 let dur = dec.duration_secs;
                 let lufs = dec.measured_lufs;
-                if dec.needs_lufs_scan {
-                    if let Err(e) = lufs_req_tx.try_send(track.path.clone()) { diag.event("lufs_request_failed", &e.to_string()); }
+                if dec.needs_lufs_scan
+                    && let Err(e) = lufs_req_tx.try_send(track.path.clone())
+                {
+                    diag.event("lufs_request_failed", &e.to_string());
                 }
                 let cover = track.read_cover_art().map(Arc::<[u8]>::from);
                 diag.event("decoder_opened", &format!("track={} duration={dur:.3}", track.path.display()));
@@ -1004,10 +1006,13 @@ fn run_worker(
                         if let Some(track) = &prior_track && next_playlist.jump_to_path(&track.path).is_some() {
                             restore_position = Some(prior_pos);
                         }
-                    } else if library_root.is_none() && let Some(saved) = resume.take().filter(|r| r.library == music_dir) {
-                        if next_playlist.contains_source(saved.folder.as_deref()) {
-                            next_playlist.set_folder_filter(saved.folder);
-                            if next_playlist.jump_to_path(&saved.track).is_some() { restore_position = Some(saved.position_secs); }
+                    } else if library_root.is_none()
+                        && let Some(saved) = resume.take().filter(|r| r.library == music_dir)
+                        && next_playlist.contains_source(saved.folder.as_deref())
+                    {
+                        next_playlist.set_folder_filter(saved.folder);
+                        if next_playlist.jump_to_path(&saved.track).is_some() {
+                            restore_position = Some(saved.position_secs);
                         }
                     }
                     let keep_decoder = same_root && prior_track.as_ref() == next_playlist.current()
