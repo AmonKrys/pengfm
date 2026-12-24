@@ -26,7 +26,8 @@ pub struct WheelMetadata {
     pub station_name: String,
     pub title: String,
     pub artist: String,
-    pub powered: bool,
+    pub source: Option<String>,
+    pub user_paused: bool,
     pub has_tracks: bool,
     pub scrubbing: bool,
     pub position_secs: f64,
@@ -37,7 +38,8 @@ static META: Mutex<WheelMetadata> = Mutex::new(WheelMetadata {
     station_name: String::new(),
     title: String::new(),
     artist: String::new(),
-    powered: false,
+    source: None,
+    user_paused: false,
     has_tracks: false,
     scrubbing: false,
     position_secs: 0.0,
@@ -294,9 +296,9 @@ fn refresh(s: &TitleServices, context: usize) -> Option<()> {
     let song = fields[1]?;
     let base_song = if !meta.has_tracks {
         "No tracks in folder".to_owned()
-    } else if !meta.powered {
-        "OFF".to_owned()
-    } else if !meta.artist.is_empty() && !meta.title.is_empty() {
+    } else if meta.user_paused {
+        format!("Paused | {}", meta.title)
+    } else if fields[2].is_none() && !meta.artist.is_empty() && !meta.title.is_empty() {
         format!("{} - {}", meta.title, meta.artist)
     } else if !meta.title.is_empty() {
         meta.title.clone()
@@ -304,7 +306,7 @@ fn refresh(s: &TitleServices, context: usize) -> Option<()> {
         " ".to_owned()
     };
 
-    let song_line = if meta.scrubbing && meta.powered && meta.duration_secs > 0.0 {
+    let song_line = if meta.scrubbing && meta.duration_secs > 0.0 {
         let pos = crate::overlay::fmt_time(meta.position_secs);
         let dur = crate::overlay::fmt_time(meta.duration_secs);
         bounded_cstr(&format!("[{pos} / {dur}]  {base_song}"))
@@ -314,7 +316,10 @@ fn refresh(s: &TitleServices, context: usize) -> Option<()> {
 
     bind(s, context, label, song, SONG, station_name, &song_line)?;
     if let Some(artist) = fields[2] {
-        bind(s, context, label, artist, ARTIST, station_name, b" \0")?;
+        let source = meta.source.as_deref().unwrap_or("All music");
+        let line = if meta.artist.is_empty() { bounded_cstr(source) }
+                   else { bounded_cstr(&format!("{} | {source}", meta.artist)) };
+        bind(s, context, label, artist, ARTIST, station_name, &line)?;
     }
     Some(())
 }
@@ -444,7 +449,8 @@ mod tests {
             station_name: "PengFM".to_owned(),
             title: "Midnight City".to_owned(),
             artist: "M83".to_owned(),
-            powered: true,
+            source: Some("Synth".to_owned()),
+            user_paused: false,
             has_tracks: true,
             scrubbing: false,
             position_secs: 0.0,
@@ -456,8 +462,8 @@ mod tests {
 
         refresh(&s, context).unwrap();
         assert_eq!(read_text(&s, label).unwrap(), b"PengFM\0");
-        assert_eq!(read_text(&s, song).unwrap(), b"Midnight City - M83\0");
-        assert_eq!(read_text(&s, artist).unwrap(), b" \0");
+        assert_eq!(read_text(&s, song).unwrap(), b"Midnight City\0");
+        assert_eq!(read_text(&s, artist).unwrap(), b"M83 | Synth\0");
 
         select(false);
         refresh(&s, context).unwrap();

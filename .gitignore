@@ -3,3 +3,9 @@
 *.tmp
 *.swp
 .DS_Store
+/compile.log
+/.pengfm-build.lock
+/.pengfm-stage.*
+__pycache__/
+*.pyc
+/pengfm-logs-*.tar.gz

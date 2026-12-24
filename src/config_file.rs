@@ -90,13 +90,12 @@ impl UserConfig {
     }
 
     pub fn resolved_music_dir(&self, data_dir: &Path) -> PathBuf {
-        let trimmed = self.music_dir.trim();
-        if trimmed.is_empty() {
+        if self.music_dir.is_empty() {
             let dir = data_dir.join("music");
             let _ = fs::create_dir_all(&dir);
             return dir;
         }
-        expand_tilde(trimmed)
+        expand_tilde(&self.music_dir)
     }
 
     pub fn load_custom_logo(&self) -> Option<Vec<u8>> {
@@ -105,6 +104,8 @@ impl UserConfig {
             return None;
         }
         let path = expand_tilde(trimmed);
+        let meta = fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > 4 * 1024 * 1024 { return None; }
         let bytes = fs::read(path).ok()?;
         (bytes.len() <= 4 * 1024 * 1024 && !bytes.is_empty()).then_some(bytes)
     }
@@ -383,5 +384,22 @@ mod tests {
             parse_xdg_music_dir(abs, home),
             Some(PathBuf::from("/mnt/data/Musik"))
         );
+    }
+
+    #[test]
+    fn preserves_whitespace_in_picked_folder_name_after_reload() {
+        let dir = std::env::temp_dir().join(format!("pengfm-space-{}", std::process::id()));
+        let music = dir.join("Music ");
+        fs::create_dir_all(&music).unwrap();
+        let cfg = UserConfig {
+            music_dir: music.to_str().unwrap().to_owned(),
+            ..Default::default()
+        };
+        cfg.save(&dir).unwrap();
+        let (reloaded, error) = UserConfig::load_or_create(&dir);
+        let resolved = reloaded.resolved_music_dir(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(error, None);
+        assert_eq!(resolved, music);
     }
 }

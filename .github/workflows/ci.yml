@@ -20,12 +20,19 @@ jobs:
           toolchain: "1.100.1"
           components: clippy
 
-      - name: Validate scripts and catalog
+      - name: Install Python for manager tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate scripts and manager
         run: |
+          for f in compilar.sh instalar.sh configurar.sh coletar-logs.sh; do bash -n "$f"; done
           sh -n install-pengfm.sh
           sh -n scripts/pengfm-folder.sh
           bash -n install.sh
-          python3 -c 'import json; d=json.load(open("catalog.json")); assert d["schema_version"]==1 and len(d["mods"])>=1'
+          python3 -c 'import json,tomllib; d=json.load(open("catalog.json")); v=tomllib.load(open("Cargo.toml","rb"))["package"]["version"]; assert d["schema_version"]==1 and next(m for m in d["mods"] if m["id"]=="pengfm")["version"]==v==tomllib.load(open("mod.toml","rb"))["version"]'
+          python3 -m unittest discover -s tests
 
       - name: Run unit tests
         env:
