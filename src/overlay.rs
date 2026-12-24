@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! PengFM HUD overlay: FM wheel icon/cover art, contextual control panel, Lafy-style "Now Playing" card
+//! PengFM HUD overlay: FM wheel icon/cover art, contextual control panel, PengFM "Now Playing" card
 //! with live 16-band neon spectrum visualizer.
 
 use std::sync::atomic::Ordering;
