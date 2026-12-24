@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! PengFM HUD overlay: FM wheel icon/cover art, wheel progress bar, Lafy-style "Now Playing" card
-//! with live 16-band neon spectrum visualizer, and the interactive queue/folder browser.
+//! PengFM HUD overlay: FM wheel icon/cover art, contextual control panel, PengFM "Now Playing" card
+//! with live 16-band neon spectrum visualizer.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use pengvin_mod::overlay::Overlay;
 
-use crate::library::TrackListItem;
 use crate::mem::now_ns;
 use crate::spectrum::{BAND_COUNT, LIVE_SPECTRUM};
 use crate::title::HOOK_GATE;
@@ -50,10 +49,9 @@ pub struct OverlaySnapshot {
     pub cinematic: bool,
     pub selected: bool,
     pub has_tracks: bool,
-    pub current_track_index: Option<usize>,
     pub active_folder: Option<String>,
-    pub folders: Arc<Vec<String>>,
-    pub tracks: Arc<Vec<TrackListItem>>,
+    pub can_cycle_source: bool,
+    pub volume_gain: f32,
     /// 0 = album cover (fallback PengFM logo), 1 = always PengFM logo
     pub wheel_icon_mode: u32,
     /// 0 = on track change, 1 = always while playing, 2 = off
@@ -84,10 +82,9 @@ impl Default for OverlaySnapshot {
             cinematic: false,
             selected: false,
             has_tracks: false,
-            current_track_index: None,
             active_folder: None,
-            folders: Arc::new(Vec::new()),
-            tracks: Arc::new(Vec::new()),
+            can_cycle_source: false,
+            volume_gain: 1.0,
             wheel_icon_mode: 0,
             card_mode: 0,
             show_spectrum: true,
@@ -132,15 +129,8 @@ pub fn publish(snap: OverlaySnapshot) {
     }
 }
 
-pub fn latest_snapshot() -> OverlaySnapshot {
-    state()
-        .lock()
-        .map(|g| g.snap.clone())
-        .unwrap_or_default()
-}
-
 pub fn draw(o: &Overlay) {
-    if HOOK_GATE.load(Ordering::Acquire) == 0 && !crate::browser_ui::is_open() {
+    if HOOK_GATE.load(Ordering::Acquire) == 0 {
         return;
     }
     let Ok(mut g) = state().try_lock() else {
@@ -160,15 +150,13 @@ pub fn draw(o: &Overlay) {
 
     if wheel_active {
         draw_wheel_icon(o, &g, tile);
+        if tile.selected && !g.snap.cinematic { draw_wheel_controls(o, &g.snap, tile); }
     }
 
-    if !g.snap.paused && !g.snap.cinematic && g.snap.has_tracks && !crate::browser_ui::is_open() {
+    if !g.snap.paused && !g.snap.cinematic && !g.snap.wheel_open && g.snap.has_tracks {
         draw_now_playing_card(o, &g, now);
     }
 
-    if !g.snap.paused {
-        crate::browser_ui::draw(o, &g.snap, g.has_cover);
-    }
 }
 
 fn ensure_textures(o: &Overlay, g: &mut GpuCache) {
@@ -194,7 +182,7 @@ fn ensure_textures(o: &Overlay, g: &mut GpuCache) {
 }
 
 fn active_image_key(g: &GpuCache) -> u64 {
-    if g.snap.wheel_icon_mode == 0 && g.snap.playing && g.has_cover {
+    if g.snap.wheel_icon_mode == 0 && g.has_cover {
         COVER_KEY
     } else {
         LOGO_KEY
@@ -219,6 +207,53 @@ fn draw_wheel_icon(o: &Overlay, g: &GpuCache, tile: Tile) {
         [1.0, 1.0, 1.0, 1.0],
         false,
     );
+    o.pop_clip();
+}
+
+/// Read-only wheel controls; choose a screen region outside the measured radio viewport.
+fn draw_wheel_controls(o: &Overlay, snap: &OverlaySnapshot, tile: Tile) {
+    if !o.width.is_finite() || !o.height.is_finite() || o.width < 480.0 || o.height < 360.0 { return; }
+    let ui = (o.height / 1080.0).clamp(0.65, 2.2);
+    let margin = 24.0 * ui;
+    let scale = native_body_scale(o.height);
+    let (_, text_h) = o.measure("Hg", scale);
+    let row_h = (text_h + 7.0 * ui).max(18.0 * ui);
+    let width = (340.0 * ui).min(o.width * 0.40);
+    let height = row_h * 6.0 + 26.0 * ui;
+    let (cx, cy, cw, ch) = (tile.clip.x * o.width, tile.clip.y * o.height,
+                          tile.clip.w * o.width, tile.clip.h * o.height);
+    let candidates = [(o.width-width-margin, margin), (margin, margin),
+                      (o.width-width-margin, o.height-height-margin), (margin, o.height-height-margin)];
+    let Some((x,y)) = candidates.into_iter().find(|&(x,y)| x >= 0.0 && y >= 0.0
+        && x+width <= o.width && y+height <= o.height
+        && (x+width+margin <= cx || x >= cx+cw+margin || y+height+margin <= cy || y >= cy+ch+margin)) else { return; };
+    o.rect(x,y,width,height,[0.035,0.045,0.065,0.90],6.0*ui);
+    let pad = 12.0*ui;
+    let max_w = width - 2.0*pad;
+    let source = hud_sanitize(snap.active_folder.as_deref().unwrap_or("All music"));
+    let status = if !snap.has_tracks { "No tracks - add music" }
+        else if snap.user_paused { "Paused" } else if snap.playing { "Playing" } else { "Ready / preview" };
+    let rows = [format!("{source} | {status}"),
+                if snap.duration_secs.is_finite() && snap.duration_secs > 0.0 {
+                    format!("{} / {}  |  Gain {}%", fmt_time(snap.position_secs), fmt_time(snap.duration_secs), (snap.volume_gain*100.0).round() as u32)
+                } else { format!("{}  |  Gain {}%", fmt_time(snap.position_secs), (snap.volume_gain*100.0).round() as u32) },
+                "LB  Previous       RB  Next".into(),
+                "LT  Rewind          RT  Forward".into(),
+                "B  Volume -         Y  Volume +".into(),
+                if snap.can_cycle_source { "X  Music source  |  Stick  Radio".into() }
+                else { "Stick  Radio  |  Pause key: Pause".into() }];
+    o.push_clip(x,y,width,height);
+    for (i, row) in rows.iter().enumerate() {
+        let text = truncate_fit(o,row,scale,max_w);
+        draw_crisp_text(o,x+pad,y+pad+i as f32*row_h,&text,scale,
+                        if i==0 { TEXT_WHITE } else { TEXT_MUTED },0);
+    }
+    let bar_y = y+height-8.0*ui;
+    o.rect(x+pad,bar_y,max_w,3.0*ui,TRACK_BG,1.5*ui);
+    if snap.position_secs.is_finite() && snap.duration_secs.is_finite() && snap.duration_secs > 0.0 {
+        let fraction = (snap.position_secs/snap.duration_secs).clamp(0.0,1.0) as f32;
+        if fraction>0.0 { o.rect(x+pad,bar_y,max_w*fraction,3.0*ui,ACCENT_CYAN,1.5*ui); }
+    }
     o.pop_clip();
 }
 
@@ -303,13 +338,15 @@ fn draw_now_playing_card(o: &Overlay, g: &GpuCache, now: u64) {
 
     let tx = (art_x + art_size + 14.0 * ui).round();
     let right_edge = (x + card_w - pad).round();
-    let max_text_w = (right_edge - tx).max(80.0);
+    let max_text_w = (right_edge - tx).max(0.0);
+    if max_text_w < 32.0 { return; }
 
     let station = if g.snap.station_name.is_empty() {
         "PENGFM".to_owned()
     } else {
         g.snap.station_name.to_uppercase()
     };
+    let station = format!("{} / {}", station, g.snap.active_folder.as_deref().unwrap_or("All music"));
     let status_badge = if g.snap.user_paused {
         format!("{station} \u{00B7} PAUSED")
     } else if g.snap.exterior_active {
@@ -374,14 +411,14 @@ fn draw_now_playing_card(o: &Overlay, g: &GpuCache, now: u64) {
     } else {
         o.measure(&time_str, s_body).0 + 12.0 * ui
     };
-    let artist_max_w = (max_text_w - time_w).max(60.0);
+    let artist_max_w = (max_text_w - time_w).max(0.0);
 
     let sub = if !g.snap.artist.is_empty() {
         hud_sanitize(&g.snap.artist)
     } else {
         fmt_time(g.snap.position_secs)
     };
-    let sub_fit = truncate_fit(o, &sub, s_body, artist_max_w);
+    let sub_fit = if artist_max_w > 20.0 { truncate_fit(o, &sub, s_body, artist_max_w) } else { String::new() };
     draw_crisp_text(
         o,
         tx,

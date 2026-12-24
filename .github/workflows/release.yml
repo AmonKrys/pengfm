@@ -88,6 +88,9 @@ jobs:
           cp assets/logo.png "$STAGE/icon.png"
           cp README.md "$STAGE/README.md"
           cp LICENSE "$STAGE/LICENSE"
+          cp THIRD_PARTY_NOTICES.md CHANGELOG.md ROADMAP.md "$STAGE/"
+          mkdir -p "$STAGE/docs"
+          cp docs/GUIDE.md "$STAGE/docs/"
           if [ -d images ]; then
             cp -r images "$STAGE/images"
           fi

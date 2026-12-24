@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Automatic loudness leveling (ReplayGain tags + ITU-R BS.1770 / EBU R128 K-weighted LUFS
-//! measurement with persistent on-disk cache in `<data_dir>/loudness_cache.toml`).
+//! measurement with persistent on-disk cache in `<data_dir>/loudness_cache_v2.toml`).
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -18,7 +18,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
-/// Target integrated loudness matching Lafy Music's default (`level_target = -12 LUFS`).
+/// PengFM target integrated loudness in LUFS.
 pub const TARGET_LUFS: f32 = -12.0;
 const MIN_GAIN_DB: f32 = -12.0;
 const MAX_GAIN_DB: f32 = 9.0;
@@ -44,7 +44,7 @@ pub struct LoudnessCache {
 
 impl LoudnessCache {
     pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join("loudness_cache.toml");
+        let path = data_dir.join("loudness_cache_v2.toml");
         let mut cache = fs::read_to_string(&path)
             .ok()
             .and_then(|raw| toml::from_str::<Self>(&raw).ok())
@@ -222,6 +222,7 @@ impl Biquad {
 pub struct LufsMeter {
     sample_rate: u32,
     block_frames: usize,
+    recent: std::collections::VecDeque<f64>,
     shelf: [Biquad; 2],
     hp: [Biquad; 2],
     acc_sq: [f64; 2],
@@ -232,10 +233,11 @@ pub struct LufsMeter {
 impl LufsMeter {
     pub fn new(sample_rate: u32) -> Self {
         let fs = sample_rate.max(8_000) as f64;
-        let block_frames = ((fs * 0.4).round() as usize).max(1); // 400 ms BS.1770 block
+        let block_frames = ((fs * 0.1).round() as usize).max(1); // 100 ms hop, four hops = 400 ms
         Self {
             sample_rate,
             block_frames,
+            recent: std::collections::VecDeque::with_capacity(4),
             shelf: [Biquad::k_shelf(fs), Biquad::k_shelf(fs)],
             hp: [Biquad::k_highpass(fs), Biquad::k_highpass(fs)],
             acc_sq: [0.0; 2],
@@ -255,7 +257,9 @@ impl LufsMeter {
             if self.acc_frames >= self.block_frames {
                 let z_l = self.acc_sq[0] / self.acc_frames as f64;
                 let z_r = self.acc_sq[1] / self.acc_frames as f64;
-                self.block_energies.push(z_l + z_r);
+                if self.recent.len() == 4 { self.recent.pop_front(); }
+                self.recent.push_back(z_l + z_r);
+                if self.recent.len() == 4 { self.block_energies.push(self.recent.iter().sum::<f64>() / 4.0); }
                 self.acc_sq = [0.0; 2];
                 self.acc_frames = 0;
             }
@@ -264,10 +268,12 @@ impl LufsMeter {
 
     pub fn integrated_lufs(&self) -> Option<f32> {
         let mut energies = self.block_energies.clone();
-        if energies.is_empty() && self.acc_frames > (self.sample_rate as usize / 20) {
-            let z_l = self.acc_sq[0] / self.acc_frames as f64;
-            let z_r = self.acc_sq[1] / self.acc_frames as f64;
-            energies.push(z_l + z_r);
+        if energies.is_empty() {
+            let frames = self.recent.len() * self.block_frames + self.acc_frames;
+            if frames > self.sample_rate as usize / 20 {
+                let sum = self.recent.iter().sum::<f64>() * self.block_frames as f64 + self.acc_sq[0] + self.acc_sq[1];
+                energies.push(sum / frames as f64);
+            }
         }
         if energies.is_empty() {
             return None;
@@ -296,7 +302,12 @@ impl LufsMeter {
     }
 }
 
+#[cfg(test)]
 pub fn measure_track_lufs(path: &Path) -> Option<f32> {
+    measure_track_lufs_until(path, &std::sync::atomic::AtomicBool::new(false))
+}
+
+pub fn measure_track_lufs_until(path: &Path, stop: &std::sync::atomic::AtomicBool) -> Option<f32> {
     let file = File::open(path).ok()?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -329,6 +340,7 @@ pub fn measure_track_lufs(path: &Path) -> Option<f32> {
     let mut stereo = Vec::new();
 
     while scanned < max_frames {
+        if stop.load(std::sync::atomic::Ordering::Acquire) { return None; }
         let packet = match probed.format.next_packet() {
             Ok(p) => p,
             Err(SymphoniaError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {

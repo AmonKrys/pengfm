@@ -24,22 +24,12 @@ const SIDECAR_COVERS: &[&str] = &[
     "front.png",
 ];
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Track {
     pub path: PathBuf,
     pub title: String,
     pub artist: String,
     pub folder_label: String,
-    pub format_badge: String,
-    pub duration_secs: f64,
-}
-
-/// Lightweight track summary shared with the in-game interactive queue overlay.
-#[derive(Clone, Debug)]
-pub struct TrackListItem {
-    pub index: usize,
-    pub title: String,
-    pub artist: String,
     pub format_badge: String,
     pub duration_secs: f64,
 }
@@ -116,9 +106,8 @@ impl Track {
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
 fn read_image_file(path: &Path) -> Option<Vec<u8>> {
-    if !path.is_file() {
-        return None;
-    }
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_COVER_BYTES as u64 { return None; }
     let bytes = fs::read(path).ok()?;
     (!bytes.is_empty() && bytes.len() <= MAX_COVER_BYTES).then_some(bytes)
 }
@@ -244,38 +233,68 @@ fn is_supported_audio(path: &Path) -> bool {
         .is_some_and(|ext| SUPPORTED_EXTS.iter().any(|s| ext.eq_ignore_ascii_case(s)))
 }
 
-fn collect_files(dir: &Path, recursive: bool, depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > 16 {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
+fn collect_files(
+    dir: &Path, recursive: bool, ancestors: &mut Vec<PathBuf>, out: &mut Vec<PathBuf>,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    if stop.load(std::sync::atomic::Ordering::Acquire) { return Err("scan cancelled".into()); }
+    if ancestors.len() > 16 { return Ok(()); }
+    let canonical = fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if ancestors.contains(&canonical) { return Ok(()); }
+    let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut subdirs = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if recursive {
-                subdirs.push(path);
-            }
-        } else if path.is_file() && is_supported_audio(&path) {
-            out.push(path);
-        }
+    for entry in entries {
+        if stop.load(std::sync::atomic::Ordering::Acquire) { return Err("scan cancelled".into()); }
+        let path = entry.map_err(|e| e.to_string())?.path();
+        // Dangling symlinks and non-audio files are not library entries.
+        if path.is_dir() { if recursive { subdirs.push(path); } }
+        else if path.is_file() && is_supported_audio(&path) { out.push(path); }
     }
-    subdirs.sort();
-    for sub in subdirs {
-        collect_files(&sub, recursive, depth + 1, out);
+    subdirs.sort(); ancestors.push(canonical);
+    for sub in subdirs { collect_files(&sub, true, ancestors, out, stop)?; }
+    ancestors.pop(); Ok(())
+}
+
+/// Cached metadata for unchanged files; rebuilt in a separate indexing thread.
+#[derive(Default)]
+pub struct LibraryIndex {
+    root: Option<PathBuf>,
+    recursive: bool,
+    entries: std::collections::BTreeMap<PathBuf, (u64, Option<std::time::SystemTime>, Track)>,
+}
+impl LibraryIndex {
+    pub fn scan(&mut self, dir: &Path, recursive: bool, stop: &std::sync::atomic::AtomicBool)
+        -> Result<(Vec<Track>, bool), String> {
+        let mut files = Vec::new();
+        collect_files(dir, recursive, &mut Vec::new(), &mut files, stop)?;
+        files.sort(); files.dedup();
+        let same_root = self.root.as_deref() == Some(dir) && self.recursive == recursive;
+        let mut changed = !same_root || self.entries.len() != files.len();
+        let mut next = std::collections::BTreeMap::new();
+        let mut tracks = Vec::with_capacity(files.len());
+        for path in files {
+            if stop.load(std::sync::atomic::Ordering::Acquire) { return Err("scan cancelled".into()); }
+            let meta = fs::metadata(&path).map_err(|e| format!("file disappeared during scan: {e}"))?;
+            let signature = (meta.len(), meta.modified().ok());
+            let track = if let Some((size, mtime, track)) = self.entries.get(&path)
+                && same_root && (*size, *mtime) == signature {
+                track.clone()
+            } else {
+                changed = true;
+                Track::from_path(path.clone(), dir)
+            };
+            tracks.push(track.clone());
+            next.insert(path, (signature.0, signature.1, track));
+        }
+        self.root = Some(dir.to_path_buf()); self.recursive = recursive; self.entries = next;
+        Ok((tracks, changed))
     }
 }
 
+#[cfg(test)]
 pub fn scan_folder(dir: &Path, recursive: bool) -> Vec<Track> {
-    let mut files = Vec::new();
-    collect_files(dir, recursive, 0, &mut files);
-    files.sort();
-    files
-        .into_iter()
-        .map(|p| Track::from_path(p, dir))
-        .collect()
+    LibraryIndex::default().scan(dir, recursive, &std::sync::atomic::AtomicBool::new(false))
+        .map(|(tracks, _)| tracks).unwrap_or_default()
 }
 
 /// Fast seeded PRNG (SplitMix64) avoiding extra crate dependencies.
@@ -324,6 +343,8 @@ impl Playlist {
         list
     }
 
+    pub fn matches_tracks(&self, tracks: &[Track]) -> bool { self.tracks.as_slice() == tracks }
+
     pub fn is_empty(&self) -> bool {
         self.order.is_empty()
     }
@@ -364,20 +385,24 @@ impl Playlist {
         set.into_iter().collect()
     }
 
-    pub fn list_items(&self) -> Vec<TrackListItem> {
-        self.filtered_indices()
-            .into_iter()
-            .map(|idx| {
-                let t = &self.tracks[idx];
-                TrackListItem {
-                    index: idx,
-                    title: t.title.clone(),
-                    artist: t.artist.clone(),
-                    format_badge: t.format_badge.clone(),
-                    duration_secs: t.duration_secs,
-                }
-            })
-            .collect()
+    /// Stable local source IDs are relative folder labels, not row positions.
+    pub fn cycle_source(&self) -> Option<Option<String>> {
+        let folders = self.folders();
+        if folders.is_empty() { return self.active_folder().map(|_| None); }
+        Some(match self.active_folder() {
+            None => folders.first().cloned(),
+            Some(current) => folders.iter().position(|f| f == current)
+                .and_then(|i| folders.get(i + 1)).cloned(),
+        })
+    }
+
+    pub fn contains_source(&self, folder: Option<&str>) -> bool {
+        folder.is_none_or(|f| self.tracks.iter().any(|t| t.folder_label == f))
+    }
+
+    pub fn jump_to_path(&mut self, path: &Path) -> Option<&Track> {
+        let idx = self.order.iter().copied().find(|&i| self.tracks[i].path == path)?;
+        self.jump_to_track(idx)
     }
 
     pub fn set_folder_filter(&mut self, folder: Option<String>) {
@@ -426,14 +451,9 @@ impl Playlist {
         }
         if self.cursor + 1 < self.order.len() {
             self.cursor += 1;
-        } else if self.shuffle && self.order.len() > 1 {
-            let last = self.order[self.cursor];
-            self.shuffle_indices();
-            if self.order[0] == last {
-                self.order.swap(0, 1);
-            }
-            self.cursor = 0;
         } else {
+            // Keep the shuffled cycle reversible: LB after wrapping returns to the
+            // track just heard. Explicit shuffle changes/reloads rebuild the order.
             self.cursor = 0;
         }
         self.current()
@@ -580,6 +600,11 @@ mod tests {
         ];
         let mut pl = Playlist::new(tracks, false, 7);
         assert_eq!(pl.folders(), vec!["Phonk", "Synth"]);
+        assert_eq!(pl.cycle_source(), Some(Some("Phonk".to_owned())));
+        assert!(!pl.contains_source(Some("Missing")));
+        pl.set_folder_filter(Some("Phonk".into()));
+        assert_eq!(pl.cycle_source(), Some(Some("Synth".to_owned())));
+        assert!(pl.jump_to_path(Path::new("Synth/b.flac")).is_none());
         pl.set_folder_filter(Some("Synth".to_owned()));
         assert_eq!(pl.len(), 2);
         assert_eq!(pl.current().unwrap().title, "B");
@@ -590,6 +615,17 @@ mod tests {
 
         assert_eq!(pl.jump_to_track(0).unwrap().title, "A");
         assert!(pl.active_folder().is_none());
+    }
+
+    #[test]
+    fn selected_last_source_can_return_to_all_music() {
+        let tracks = vec![Track { path: PathBuf::from("Rock/a.mp3"), title: "A".into(),
+            artist: String::new(), folder_label: "Rock".into(), format_badge: "MP3".into(), duration_secs: 1.0 }];
+        let mut pl = Playlist::new(tracks, false, 1);
+        pl.set_folder_filter(Some("Rock".into()));
+        assert_eq!(pl.cycle_source(), Some(None));
+        pl.set_folder_filter(None);
+        assert_eq!(pl.cycle_source(), None);
     }
 
     #[test]
@@ -617,5 +653,23 @@ mod tests {
 
         pl.next();
         assert_ne!(pl.current_index().unwrap(), last_of_cycle);
+        pl.prev();
+        assert_eq!(pl.current_index().unwrap(), last_of_cycle);
+        pl.next();
+        let first = pl.current_index();
+        pl.prev();
+        pl.next();
+        assert_eq!(pl.current_index(), first);
+    }
+
+    #[test]
+    fn does_not_duplicate_tracks_through_symlink_loop() {
+        let dir = std::env::temp_dir().join(format!("pengfm-loop-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("track.wav"), []).unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("loop")).unwrap();
+        let tracks = scan_folder(&dir, true);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(tracks.len(), 1);
     }
 }

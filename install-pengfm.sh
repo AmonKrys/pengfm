@@ -160,6 +160,13 @@ cp "$STAGE/mod.toml" "$DEST/mod.toml"
 [ -f "$STAGE/icon.png" ] && cp "$STAGE/icon.png" "$DEST/icon.png"
 [ -f "$STAGE/README.md" ] && cp "$STAGE/README.md" "$DEST/README.md"
 [ -f "$STAGE/LICENSE" ] && cp "$STAGE/LICENSE" "$DEST/LICENSE"
+for doc in THIRD_PARTY_NOTICES.md CHANGELOG.md ROADMAP.md; do
+    if [ -f "$STAGE/$doc" ]; then cp "$STAGE/$doc" "$DEST/$doc"; fi
+done
+if [ -f "$STAGE/docs/GUIDE.md" ]; then
+    mkdir -p "$DEST/docs"
+    cp "$STAGE/docs/GUIDE.md" "$DEST/docs/GUIDE.md"
+fi
 if [ -d "$STAGE/images" ]; then
     rm -rf "$DEST/images"
     cp -r "$STAGE/images" "$DEST/images"

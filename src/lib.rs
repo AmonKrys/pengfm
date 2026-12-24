@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! PengFM: local-music FM radio station for PengVIn (title build 1.0.2.1, ABI v1.6).
 //!
-//! Controls match Lafy Music defaults:
-//! - Track Next / Prev / Pause: END / HOME / PAUSE (or Numpad 6 / 4 / 5) · Gamepad: RB+A / RB+B / RB+X
-//! - Scrubbing (fast-forward / rewind): Hold D-Pad Left + RT (fwd) / LT (back) (half-press = 1s,
+//! Controls: native radio wheel navigation; RB next, LB previous on PengFM.
+//! - Track Next / Prev / Pause: END / HOME / PAUSE (or Numpad 6 / 4 / 5) · Gamepad: RB / LB on the selected radio wheel
+//! - Scrubbing (fast-forward / rewind): Open selected wheel + RT (fwd) / LT (back) (half-press = 1s,
 //!   full-press = 5s, repeating every 0.25s) · Keyboard: Hold Numpad 3 / Numpad 1 (or Ctrl+] / Ctrl+[)
 //! - Volume: ] / [ (or Numpad 8 / 2) · Gamepad on open wheel (no bumpers): Y (+5%) / B (-5%)
-//! - Shuffle: Numpad * (or Ctrl+Shift+S) · Queue overlay: F9
+//! - Shuffle: Numpad * (or Ctrl+Shift+S)
 
-mod browser_ui;
 mod config_file;
+mod diagnostics;
 mod dsp;
 mod library;
 mod loudness;
@@ -17,30 +17,31 @@ mod mem;
 mod metadata;
 mod overlay;
 mod player;
+mod session;
 mod spectrum;
 mod station_label;
 mod title;
 mod wheel;
 
-use std::io::Read;
+use std::io::{self, Read};
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread;
+use std::task::Poll;
 
 use pengvin_mod::actions::{ActionId, KeyChord};
 use pengvin_mod::config::ConfigId;
 use pengvin_mod::input::{
-    BLOCK_KEYBOARD, BLOCK_MOUSE, BLOCK_PAD_NAV, MOD_CTRL, MOD_SHIFT, PAD_A, PAD_B, PAD_DPAD_LEFT,
-    PAD_LEFT_SHOULDER, PAD_RIGHT_SHOULDER, PAD_X, PAD_Y, Pad, VK_END, VK_F9, VK_HOME, VK_M,
-    VK_MULTIPLY, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6,
+    MOD_CTRL, MOD_SHIFT, PAD_B,
+    PAD_LEFT_SHOULDER, PAD_RIGHT_SHOULDER, PAD_X, PAD_Y, Pad, VK_END, VK_HOME, VK_M,
+    VK_LEFT, VK_RIGHT, VK_MULTIPLY, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6,
     VK_NUMPAD8, VK_OEM_4, VK_OEM_6, VK_PAUSE, VK_R, VK_S,
 };
 use pengvin_mod::overlay::Overlay;
 use pengvin_mod::{Host, LogLevel, NativeMod, declare_mod};
 
-use crate::browser_ui::BrowserAction;
 use crate::config_file::{
     CUSTOM_PRESET_INDEX, DEFAULT_PRESET_INDEX, FolderPreset, UserConfig, discover_folder_presets,
 };
@@ -48,14 +49,14 @@ use crate::dsp::AcousticParams;
 use crate::mem::{TitleServices, now_ns};
 use crate::metadata::WheelMetadata;
 use crate::overlay::OverlaySnapshot;
-use crate::player::{AudioState, PlayerHandle};
+use crate::player::{AudioState, PlayerHandle, Transport};
 use crate::title::Title;
 
 const EXIT_MODES: &[&str] = &["3D exterior acoustics (muffled)", "Pause on vehicle exit"];
 const ICON_MODES: &[&str] = &["Album art (fallback to logo)", "Always PengFM logo"];
 const CARD_MODES: &[&str] = &["On track change", "Always visible", "Off"];
 
-// Lafy Music exact repeat timings
+// Transport repeat timing constants
 const SCRUB_REPEAT_NS: u64 = 250_000_000; // 0.25s (4 Hz)
 const SCRUB_BANNER_NS: u64 = 1_200_000_000; // show [MM:SS / MM:SS] on native wheel line for 1.2s
 const VOL_FIRST_DELAY_NS: u64 = 450_000_000; // 0.45s initial hold delay
@@ -68,14 +69,14 @@ struct PengFmMod {
     services: TitleServices,
     data_dir: PathBuf,
     folder_presets: Vec<FolderPreset>,
-    user_cfg: Arc<Mutex<UserConfig>>,
+    user_cfg: Mutex<UserConfig>,
     title: Mutex<Title>,
-    player: Arc<PlayerHandle>,
+    player: PlayerHandle,
     reg_error_logged: AtomicBool,
     // Live PengVIn settings
     folder_cfg_id: AtomicU32,
-    folder_preset_idx: Arc<AtomicU32>,
-    folder_picker_busy: Arc<AtomicBool>,
+    folder_preset_idx: AtomicU32,
+    folder_picker: Mutex<Option<FolderPicker>>,
     volume_cfg_id: AtomicU32,
     volume_boost_bits: AtomicU64,
     last_vol_toast_ns: AtomicU64,
@@ -91,21 +92,23 @@ struct PengFmMod {
     show_spectrum: AtomicBool,
     manual_card_at_ns: AtomicU64,
     last_scrub_at_ns: AtomicU64,
-    // Live input state for Lafy-style gamepad & numpad controls
+    // Live input state for contextual gamepad and numpad controls
+    track_controls_ready: AtomicBool,
+    direct_keys_held: AtomicU32,
     radio_active: AtomicBool,
     radio_selected: AtomicBool,
     wheel_open_unpaused: AtomicBool,
+    wheel_native_selected: AtomicBool,
     prev_pad_buttons: [AtomicU32; 4],
     pad_hold_mask: [AtomicU32; 4],
-    pad_scrub_next_ns: AtomicU64,
-    pad_vol_next_ns: AtomicU64,
+    pad_scrub_next_ns: [AtomicU64; 4],
+    pad_vol_next_ns: [AtomicU64; 4],
     key_scrub_next_ns: AtomicU64,
 }
 
 impl NativeMod for PengFmMod {
     const HAS_OVERLAY: bool = true;
     const HAS_KEY_LISTENER: bool = true;
-    const HAS_MOUSE_LISTENER: bool = true;
     const HAS_GAMEPAD_LISTENER: bool = true;
 
     fn init(host: Host) -> Result<Self, String> {
@@ -127,26 +130,26 @@ impl NativeMod for PengFmMod {
         host.log(
             LogLevel::Info,
             &format!(
-                "PengFM 0.4.1 initialized (station='{}', folder={})",
+                "PengFM 0.5.2 initialized (station='{}', folder={})",
                 cfg.station_name,
                 music_dir.display()
             ),
         );
 
-        let player = Arc::new(PlayerHandle::spawn(host, services, data_dir.clone()));
+        let player = PlayerHandle::spawn(host, services, data_dir.clone())?;
 
         Ok(Self {
             host,
             services,
             data_dir,
             folder_presets,
-            user_cfg: Arc::new(Mutex::new(cfg)),
+            user_cfg: Mutex::new(cfg),
             title: Mutex::new(title),
             player,
             reg_error_logged: AtomicBool::new(false),
             folder_cfg_id: AtomicU32::new(0),
-            folder_preset_idx: Arc::new(AtomicU32::new(0)),
-            folder_picker_busy: Arc::new(AtomicBool::new(false)),
+            folder_preset_idx: AtomicU32::new(0),
+            folder_picker: Mutex::new(None),
             volume_cfg_id: AtomicU32::new(0),
             volume_boost_bits: AtomicU64::new(1.0_f64.to_bits()),
             last_vol_toast_ns: AtomicU64::new(0),
@@ -162,13 +165,16 @@ impl NativeMod for PengFmMod {
             show_spectrum: AtomicBool::new(true),
             manual_card_at_ns: AtomicU64::new(0),
             last_scrub_at_ns: AtomicU64::new(0),
+            track_controls_ready: AtomicBool::new(false),
+            direct_keys_held: AtomicU32::new(0),
             radio_active: AtomicBool::new(false),
             radio_selected: AtomicBool::new(false),
             wheel_open_unpaused: AtomicBool::new(false),
+            wheel_native_selected: AtomicBool::new(false),
             prev_pad_buttons: [const { AtomicU32::new(0) }; 4],
             pad_hold_mask: [const { AtomicU32::new(0) }; 4],
-            pad_scrub_next_ns: AtomicU64::new(0),
-            pad_vol_next_ns: AtomicU64::new(0),
+            pad_scrub_next_ns: [const { AtomicU64::new(0) }; 4],
+            pad_vol_next_ns: [const { AtomicU64::new(0) }; 4],
             key_scrub_next_ns: AtomicU64::new(0),
         })
     }
@@ -217,15 +223,15 @@ impl NativeMod for PengFmMod {
             "Volume gain",
             "Playback gain multiplier (also adjustable with ] / [ or Y / B on the radio wheel).",
             1.0,
-            0.25,
+            0.0,
             2.0,
             0.05,
             Some(on_volume_change),
             user,
         ) {
             self.volume_cfg_id.store(id, Ordering::Release);
-            self.volume_boost_bits
-                .store(cfg.get_float(id).to_bits(), Ordering::Release);
+            let gain = cfg.get_float(id);
+            self.volume_boost_bits.store((if gain.is_finite() { gain.clamp(0.0, 2.0) } else { 1.0 }).to_bits(), Ordering::Release);
         }
 
         if let Some(id) = cfg.register_bool(
@@ -316,7 +322,7 @@ impl NativeMod for PengFmMod {
         if let Some(id) = cfg.register_bool(
             "show_spectrum",
             "Spectrum visualizer",
-            "Draw 16 live frequency bars on the Now Playing card and queue overlay.",
+            "Draw 16 live frequency bars on the Now Playing card.",
             true,
             Some(on_spectrum_change),
             user,
@@ -325,6 +331,17 @@ impl NativeMod for PengFmMod {
                 .store(cfg.get_bool(id), Ordering::Release);
         }
 
+        // The desktop manager requests the stable Custom preset on next startup.
+        let marker = self.data_dir.join("select-custom-on-start");
+        if marker.is_file() {
+            let id = self.folder_cfg_id.load(Ordering::Acquire);
+            if id != 0 && (cfg.get_choice(id) == CUSTOM_PRESET_INDEX || cfg.set_choice(id, CUSTOM_PRESET_INDEX))
+                && cfg.get_choice(id) == CUSTOM_PRESET_INDEX {
+                self.folder_preset_idx.store(CUSTOM_PRESET_INDEX, Ordering::Release);
+                let _ = std::fs::remove_file(&marker);
+                host.log(LogLevel::Info, "PengFM: manager custom folder selected");
+            } else { host.log(LogLevel::Warn, "PengFM: manager folder selection not confirmed"); }
+        }
         let music_dir = self.active_music_dir();
         let recursive = self.user_cfg.lock().map_or(true, |c| c.recursive);
         let shuffle = self.shuffle.load(Ordering::Acquire);
@@ -332,27 +349,30 @@ impl NativeMod for PengFmMod {
         self.player
             .load_initial(music_dir, recursive, shuffle, repeat_one);
 
-        // Lafy Music keyboard defaults (all remappable in Pause -> Settings -> PengVIn -> Mods).
+        // Default keyboard bindings (all remappable in Pause -> Settings -> PengVIn -> Mods).
         let actions = host.actions();
-        let _ = actions
+        let registered = actions
             .action("next_track", "Next track")
-            .description("Skip to the next track (END, Numpad 6, or RB+A).")
+            .description("Skip to the next track (END, Numpad 6, or RB).")
             .default_key(KeyChord::key(VK_END))
             .consume(false)
             .on_trigger(on_next_track, user);
+        self.player.trace_control("registration", "next_track", if registered.is_some() { "accepted" } else { "rejected" });
 
-        let _ = actions
+        let registered = actions
             .action("prev_track", "Previous track")
-            .description("Restart or go to the previous track (HOME, Numpad 4, or RB+B).")
+            .description("Go to the previous track (HOME, Numpad 4, or LB).")
             .default_key(KeyChord::key(VK_HOME))
             .consume(false)
             .on_trigger(on_prev_track, user);
+        self.player.trace_control("registration", "prev_track", if registered.is_some() { "accepted" } else { "rejected" });
 
-        let _ = actions
+        let registered = actions
             .action("toggle_pause", "Pause / Resume")
-            .description("Pause or resume playback (PAUSE, Numpad 5, or RB+X).")
+            .description("Pause or resume playback (PAUSE or Numpad 5).")
             .default_key(KeyChord::key(VK_PAUSE))
             .on_trigger(on_toggle_pause, user);
+        self.player.trace_control("registration", "toggle_pause", if registered.is_some() { "accepted" } else { "rejected" });
 
         let _ = actions
             .action("vol_up", "Volume up (+5%)")
@@ -370,13 +390,13 @@ impl NativeMod for PengFmMod {
 
         let _ = actions
             .action("seek_fwd", "Fast-forward (+5s)")
-            .description("Seek forward 5 seconds (hold D-Pad Left + RT or Numpad 3).")
+            .description("Seek forward 5 seconds (hold RT on the selected wheel or Numpad 3).")
             .default_key(KeyChord::new(VK_OEM_6, MOD_CTRL))
             .on_trigger(on_seek_fwd, user);
 
         let _ = actions
             .action("seek_back", "Rewind (-5s)")
-            .description("Seek backward 5 seconds (hold D-Pad Left + LT or Numpad 1).")
+            .description("Seek backward 5 seconds (hold LT on the selected wheel or Numpad 1).")
             .default_key(KeyChord::new(VK_OEM_4, MOD_CTRL))
             .on_trigger(on_seek_back, user);
 
@@ -393,10 +413,10 @@ impl NativeMod for PengFmMod {
             .on_trigger(on_toggle_repeat, user);
 
         let _ = actions
-            .action("open_browser", "Open track queue")
-            .description("Open the PengFM track queue and subfolder filter overlay.")
-            .default_key(KeyChord::key(VK_F9))
-            .on_trigger(on_toggle_browser, user);
+            .action("cycle_source", "Switch local source")
+            .description("Cycle music subfolders while PengFM is selected (Ctrl+Shift+M or X on radio wheel).")
+            .default_key(KeyChord::new(VK_M, MOD_CTRL | MOD_SHIFT))
+            .on_trigger(on_cycle_source, user);
 
         let _ = actions
             .action("show_card", "Show Now Playing card")
@@ -404,27 +424,30 @@ impl NativeMod for PengFmMod {
             .default_key(KeyChord::new(VK_M, MOD_CTRL))
             .on_trigger(on_show_card, user);
 
-        // Remappable Lafy numpad bindings (gated on PengFM being selected).
-        let _ = actions
+        // Remappable numpad transport bindings.
+        let registered = actions
             .action("numpad_next", "Next track (Numpad)")
             .description("Skip to the next track using the numpad.")
             .default_key(KeyChord::key(VK_NUMPAD6))
             .consume(false)
             .on_trigger(on_next_track, user);
+        self.player.trace_control("registration", "numpad_next", if registered.is_some() { "accepted" } else { "rejected" });
 
-        let _ = actions
+        let registered = actions
             .action("numpad_prev", "Previous track (Numpad)")
-            .description("Restart or go to the previous track using the numpad.")
+            .description("Go to the previous track using the numpad.")
             .default_key(KeyChord::key(VK_NUMPAD4))
             .consume(false)
             .on_trigger(on_prev_track, user);
+        self.player.trace_control("registration", "numpad_prev", if registered.is_some() { "accepted" } else { "rejected" });
 
-        let _ = actions
+        let registered = actions
             .action("numpad_pause", "Pause / Resume (Numpad)")
             .description("Pause or resume playback using the numpad.")
             .default_key(KeyChord::key(VK_NUMPAD5))
             .consume(false)
             .on_trigger(on_toggle_pause, user);
+        self.player.trace_control("registration", "numpad_pause", if registered.is_some() { "accepted" } else { "rejected" });
 
         let _ = actions
             .action("numpad_vol_up", "Volume up (+5%, Numpad)")
@@ -451,15 +474,15 @@ impl NativeMod for PengFmMod {
     }
 
     fn tick(&self, _frame: u32, _dt: f64, player_ready: bool) {
+        self.poll_folder_picker();
+        // Dedicated transport keys do not depend on the radio index or receiver.
         if !player_ready {
-            self.player.update_audio_state(AudioState::default());
-            self.radio_active.store(false, Ordering::Release);
-            self.radio_selected.store(false, Ordering::Release);
-            self.wheel_open_unpaused.store(false, Ordering::Release);
+            self.suspend_audio();
             return;
         }
 
         let Ok(mut title) = self.title.lock() else {
+            self.suspend_audio();
             return;
         };
 
@@ -468,7 +491,7 @@ impl NativeMod for PengFmMod {
                 self.reg_error_logged.store(false, Ordering::Relaxed);
             }
             Ok(false) => {
-                self.player.update_audio_state(AudioState::default());
+                self.suspend_audio();
                 return;
             }
             Err(err) => {
@@ -478,26 +501,15 @@ impl NativeMod for PengFmMod {
                         &format!("PengFM: radio wheel registration failed: {err}"),
                     );
                 }
-                self.player.update_audio_state(AudioState::default());
+                self.suspend_audio();
                 return;
             }
         }
 
         let Some(state) = title.sample(&self.services) else {
-            self.player.update_audio_state(AudioState::default());
+            self.suspend_audio();
             return;
         };
-
-        if browser_ui::is_open() {
-            if state.paused {
-                self.close_browser();
-            } else {
-                self.host
-                    .input()
-                    .block_title(BLOCK_KEYBOARD | BLOCK_MOUSE | BLOCK_PAD_NAV);
-                browser_ui::set_pointer(self.host.input().pointer_pos());
-            }
-        }
 
         let boost = f64::from_bits(self.volume_boost_bits.load(Ordering::Acquire)) as f32;
         let auto_level = self.auto_level.load(Ordering::Acquire);
@@ -523,15 +535,19 @@ impl NativeMod for PengFmMod {
         self.radio_active
             .store(should_play && !state.paused, Ordering::Release);
         self.radio_selected.store(
-            !state.paused && (should_play || (state.seated && state.selected)),
+            !state.paused && (should_play || (state.selected && (state.seated || state.wheel_open))),
             Ordering::Release,
         );
-        self.wheel_open_unpaused
-            .store(state.wheel_open && !state.paused && state.selected, Ordering::Release);
+        // The wheel preview can differ from the currently tuned station. Prefer the
+        // measured, fresh tile; only fall back to the native station index if unavailable.
+        self.wheel_native_selected.store(state.selected, Ordering::Release);
+        self.wheel_open_unpaused.store(
+            state.wheel_open && !state.paused && !state.cinematic, Ordering::Release);
+        self.track_controls_ready.store(!state.paused && !state.cinematic, Ordering::Release);
 
-        // Held-key Lafy scrubbing (Numpad 3 forward / Numpad 1 rewind).
-        if !state.paused && !browser_ui::is_open() && self.host.input().window_focused() {
-            self.poll_lafy_scrub(should_play);
+        // Held-key scrubbing (Numpad 3 forward / Numpad 1 rewind).
+        if !state.paused && !state.cinematic && self.host.input().window_focused() {
+            self.poll_keyboard_seek(should_play);
         } else {
             self.key_scrub_next_ns.store(0, Ordering::Relaxed);
         }
@@ -559,7 +575,8 @@ impl NativeMod for PengFmMod {
             station_name: station_name.clone(),
             title: snap.title.clone(),
             artist: snap.artist.clone(),
-            powered: snap.playing,
+            source: snap.active_folder.clone(),
+            user_paused: snap.user_paused,
             has_tracks: snap.track_count > 0,
             scrubbing,
             position_secs: snap.position_secs,
@@ -585,10 +602,9 @@ impl NativeMod for PengFmMod {
             cinematic: state.cinematic,
             selected: state.selected,
             has_tracks: snap.track_count > 0,
-            current_track_index: snap.current_track_index,
             active_folder: snap.active_folder,
-            folders: snap.folders,
-            tracks: snap.tracks,
+            can_cycle_source: snap.can_cycle_source,
+            volume_gain: boost,
             wheel_icon_mode: self.wheel_icon_mode.load(Ordering::Acquire),
             card_mode: self.card_mode.load(Ordering::Acquire),
             show_spectrum: self.show_spectrum.load(Ordering::Acquire),
@@ -601,25 +617,29 @@ impl NativeMod for PengFmMod {
         overlay::draw(surface);
     }
 
-    fn on_key(&self, vk: u8, down: bool, _repeats: u16, _modifiers: u8) -> bool {
-        if !browser_ui::is_open() {
-            return false;
+    fn on_key(&self, vk: u8, down: bool, _repeats: u16, modifiers: u8) -> bool {
+        // Independent fallback chords, not registered as host actions (avoids default double dispatch).
+        let direct = match vk {
+            VK_LEFT => Some((1, Transport::Previous)),
+            VK_RIGHT => Some((2, Transport::Next)),
+            _ => None,
+        };
+        if let Some((bit, action)) = direct {
+            if !down {
+                let was_held = self.direct_keys_held.fetch_and(!bit, Ordering::AcqRel) & bit != 0;
+                if was_held { return true; }
+            } else if self.direct_keys_held.load(Ordering::Acquire) & bit != 0 {
+                return true;
+            } else if modifiers == MOD_CTRL
+                && self.host.input().window_focused()
+                && self.track_controls_ready.load(Ordering::Acquire)
+                && self.request_transport(action, "direct_key")
+            {
+                self.direct_keys_held.fetch_or(bit, Ordering::AcqRel);
+                return true;
+            }
         }
-        let snap = overlay::latest_snapshot();
-        let (consumed, action) = browser_ui::handle_key(vk, down, &snap);
-        self.apply_browser_action(action);
-        consumed
-    }
-
-    fn on_mouse(&self, buttons: u8, _dx: i32, _dy: i32, wheel: i32) -> bool {
-        if !browser_ui::is_open() {
-            return false;
-        }
-        let snap = overlay::latest_snapshot();
-        let pointer = self.host.input().pointer_pos();
-        let (consumed, action) = browser_ui::handle_mouse(buttons, wheel, pointer, &snap);
-        self.apply_browser_action(action);
-        consumed
+        false
     }
 
     fn on_gamepad(&self, slot: u32, connected: bool, pad: &mut Pad) -> u32 {
@@ -630,91 +650,88 @@ impl NativeMod for PengFmMod {
         if !connected {
             self.prev_pad_buttons[idx].store(0, Ordering::Release);
             self.pad_hold_mask[idx].store(0, Ordering::Release);
+            self.pad_scrub_next_ns[idx].store(0, Ordering::Relaxed);
+            self.pad_vol_next_ns[idx].store(0, Ordering::Relaxed);
             return 0;
         }
-        if browser_ui::is_open() {
-            let snap = overlay::latest_snapshot();
-            let (mask, action) = browser_ui::handle_gamepad(pad.buttons, &snap);
-            if matches!(action, BrowserAction::Close) {
-                self.pad_hold_mask[idx].fetch_or(PAD_B, Ordering::AcqRel);
-                self.prev_pad_buttons[idx].store(pad.buttons, Ordering::Release);
-            }
-            self.apply_browser_action(action);
-            return mask;
-        }
-
         let prev = self.prev_pad_buttons[idx].swap(pad.buttons, Ordering::AcqRel);
         let rising = pad.buttons & !prev;
         let prev_hold = self.pad_hold_mask[idx].load(Ordering::Acquire);
         let now = now_ns();
         let mut newly_consumed = 0u32;
 
-        let active = self.radio_active.load(Ordering::Acquire);
-        let selected = self.radio_selected.load(Ordering::Acquire);
-        let wheel_open = self.wheel_open_unpaused.load(Ordering::Acquire);
-
-        // 1. Lafy track controls (work anytime PengFM is selected/playing, wheel open or closed):
-        //    RB + A = Next track, RB + B = Previous track, RB + X = Pause / Resume.
-        let rb_held = pad.buttons & PAD_RIGHT_SHOULDER != 0;
-        if selected && rb_held {
-            if rising & PAD_A != 0 {
-                self.player.next_track();
-                self.manual_card_at_ns.store(now, Ordering::Release);
-                newly_consumed |= PAD_A;
-            } else if rising & PAD_B != 0 {
-                self.player.prev_track();
-                self.manual_card_at_ns.store(now, Ordering::Release);
-                newly_consumed |= PAD_B;
-            } else if rising & PAD_X != 0 {
-                self.player.toggle_pause();
-                self.manual_card_at_ns.store(now, Ordering::Release);
+        let wheel_visible = self.wheel_open_unpaused.load(Ordering::Acquire)
+            && self.track_controls_ready.load(Ordering::Acquire)
+            && self.host.input().window_focused();
+        let wheel_open = wheel_visible && wheel_selection(
+            self.wheel_native_selected.load(Ordering::Acquire), wheel::latest_tile(), now);
+        // RB/LB belong to transport ONLY in the selected PengFM wheel. No face-button
+        // chord and no stick modification. Both shoulders together are an ambiguous no-op.
+        if wheel_open {
+            let shoulders = PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER;
+            newly_consumed |= rising & shoulders;
+            if let Some((action, _)) = pad_transport(prev, pad.buttons, prev_hold, true) {
+                self.request_transport(action, "wheel_shoulder");
+            }
+            if pad.buttons & shoulders == 0 && rising & PAD_X != 0
+                && self.player.snapshot().can_cycle_source {
+                self.player.cycle_source();
                 newly_consumed |= PAD_X;
             }
+            if pad.buttons & shoulders == 0 {
+                newly_consumed |= rising & (PAD_Y | PAD_B);
+            }
+        } else if wheel_visible && rising & (PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER) != 0 {
+            self.player.trace_control("wheel_shoulder", "transport", "blocked: another station selected");
         }
-
         let hold = advance_hold_mask(prev_hold, pad.buttons, newly_consumed);
         self.pad_hold_mask[idx].store(hold, Ordering::Release);
         let mut consumed = hold;
 
-        // 2. Lafy scrubbing (hold D-Pad Left + RT = forward, LT = rewind):
+        // 2. Radio-wheel seeking (open wheel + RT = forward, LT = rewind):
         //    half trigger (0.12..0.78) = 1s steps; full trigger (>0.78) = 5s steps; repeats at 4 Hz.
-        let scrub_hold = pad.buttons & PAD_DPAD_LEFT != 0;
-        if active && scrub_hold && (pad.right_trigger > 0.12 || pad.left_trigger > 0.12) {
+        let scrub_hold = wheel_open && ((pad.right_trigger > 0.12) ^ (pad.left_trigger > 0.12));
+        if scrub_hold {
             let (dir, trig) = if pad.right_trigger >= pad.left_trigger {
                 (1.0, pad.right_trigger)
             } else {
                 (-1.0, pad.left_trigger)
             };
             let step = if trig > 0.78 { SCRUB_FAST_STEP_SECS } else { 1.0 };
-            let next_at = self.pad_scrub_next_ns.load(Ordering::Relaxed);
+            let next_at = self.pad_scrub_next_ns[idx].load(Ordering::Relaxed);
             if next_at == 0 || now >= next_at {
                 self.player.seek_delta(dir * step);
                 self.last_scrub_at_ns.store(now, Ordering::Release);
                 self.manual_card_at_ns.store(now, Ordering::Release);
-                self.pad_scrub_next_ns
+                self.pad_scrub_next_ns[idx]
                     .store(now + SCRUB_REPEAT_NS, Ordering::Relaxed);
             }
+            // Triggers are scrub controls only while PengFM owns the open wheel.
+            pad.right_trigger = 0.0;
+            pad.left_trigger = 0.0;
         } else {
-            self.pad_scrub_next_ns.store(0, Ordering::Relaxed);
+            self.pad_scrub_next_ns[idx].store(0, Ordering::Relaxed);
         }
 
-        // 3. Lafy wheel volume (on open FM wheel, no LB/RB held):
+        if wheel_open && pad.right_trigger > 0.12 && pad.left_trigger > 0.12 {
+            pad.right_trigger = 0.0; pad.left_trigger = 0.0;
+        }
+
+        // 3. Radio-wheel volume (on open FM wheel, no LB/RB held):
         //    Y = Volume +5%, B = Volume -5% (immediate first step, 0.45s delay, then 0.12s repeat).
         let shoulders_held = pad.buttons & (PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER) != 0;
-        let wheel_vol_up =
-            wheel_open && !shoulders_held && (pad.buttons & PAD_Y != 0) && (hold & PAD_Y == 0);
-        let wheel_vol_down =
-            wheel_open && !shoulders_held && (pad.buttons & PAD_B != 0) && (hold & PAD_B == 0);
-        if wheel_vol_up || wheel_vol_down {
+        let wheel_vol_up = wheel_open && !shoulders_held && (hold & PAD_Y != 0);
+        let wheel_vol_down = wheel_open && !shoulders_held && (hold & PAD_B != 0);
+        if wheel_vol_up ^ wheel_vol_down {
             let first = rising & (PAD_Y | PAD_B) != 0;
-            let next_at = self.pad_vol_next_ns.load(Ordering::Relaxed);
+            let next_at = self.pad_vol_next_ns[idx].load(Ordering::Relaxed);
             if first {
                 self.adjust_volume(if wheel_vol_up { 0.05 } else { -0.05 }, true);
-                self.pad_vol_next_ns
+                self.pad_vol_next_ns[idx]
                     .store(now + VOL_FIRST_DELAY_NS, Ordering::Relaxed);
             } else if next_at != 0 && now >= next_at {
                 self.adjust_volume(if wheel_vol_up { 0.05 } else { -0.05 }, true);
-                self.pad_vol_next_ns
+                self.pad_vol_next_ns[idx]
                     .store(now + VOL_REPEAT_NS, Ordering::Relaxed);
             }
             if wheel_vol_up {
@@ -724,15 +741,15 @@ impl NativeMod for PengFmMod {
                 consumed |= PAD_B;
             }
         } else {
-            self.pad_vol_next_ns.store(0, Ordering::Relaxed);
+            self.pad_vol_next_ns[idx].store(0, Ordering::Relaxed);
         }
 
         consumed
     }
 
     fn shutdown(&self) {
-        if browser_ui::is_open() {
-            self.close_browser();
+        if let Ok(mut picker) = self.folder_picker.lock() {
+            picker.take();
         }
         self.player.shutdown();
         if let Ok(title) = self.title.lock() {
@@ -743,14 +760,39 @@ impl NativeMod for PengFmMod {
 }
 
 impl PengFmMod {
-    fn poll_lafy_scrub(&self, active: bool) {
+    fn request_transport(&self, action: Transport, origin: &'static str) -> bool {
+        let eligible = self.track_controls_ready.load(Ordering::Acquire)
+            && self.host.input().window_focused();
+        if !eligible {
+            self.player.trace_control(origin, action.label(), "blocked: gameplay/focus");
+            return false;
+        }
+        if !self.player.transport(action, origin) {
+            self.host.log(LogLevel::Warn, "PengFM: transport worker unavailable");
+            return false;
+        }
+        true
+    }
+
+    fn suspend_audio(&self) {
+        self.player.update_audio_state(AudioState::default());
+        self.radio_active.store(false, Ordering::Release);
+        self.radio_selected.store(false, Ordering::Release);
+        self.wheel_open_unpaused.store(false, Ordering::Release);
+        self.wheel_native_selected.store(false, Ordering::Release);
+        self.track_controls_ready.store(false, Ordering::Release);
+        self.key_scrub_next_ns.store(0, Ordering::Relaxed);
+        metadata::publish(WheelMetadata::default());
+        overlay::publish(OverlaySnapshot { paused: true, ..OverlaySnapshot::default() });
+    }
+    fn poll_keyboard_seek(&self, active: bool) {
         let input = self.host.input();
         let now = now_ns();
 
         // Held Numpad 3 = scrub forward (+1s every 0.25s), Numpad 1 = scrub backward (-1s every 0.25s).
         let fwd = input.is_key_down(VK_NUMPAD3);
         let back = input.is_key_down(VK_NUMPAD1);
-        if active && (fwd || back) {
+        if active && (fwd ^ back) {
             let next_at = self.key_scrub_next_ns.load(Ordering::Relaxed);
             if next_at == 0 || now >= next_at {
                 let dir = if fwd { 1.0 } else { -1.0 };
@@ -782,113 +824,100 @@ impl PengFmMod {
             .unwrap_or_else(|_| self.default_music_dir())
     }
 
-    fn open_browser(&self) {
-        let snap = overlay::latest_snapshot();
-        if snap.paused {
-            return;
-        }
-        browser_ui::set_open(true, &snap);
-        let input = self.host.input();
-        let _ = input.focus(true);
-        input.set_cursor_visible(true);
-    }
-
-    fn close_browser(&self) {
-        let snap = overlay::latest_snapshot();
-        browser_ui::set_open(false, &snap);
-        let input = self.host.input();
-        input.set_cursor_visible(false);
-        let _ = input.focus(false);
-    }
-
     fn adjust_volume(&self, delta: f64, show_toast: bool) {
         let cur = f64::from_bits(self.volume_boost_bits.load(Ordering::Acquire));
         let next = ((cur + delta) * 20.0).round() / 20.0;
-        let next = next.clamp(0.25, 2.0);
-        self.volume_boost_bits
-            .store(next.to_bits(), Ordering::Release);
+        let next = next.clamp(0.0, 2.0);
+        if next == cur { return; }
         let cfg_id = self.volume_cfg_id.load(Ordering::Acquire);
-        if cfg_id != 0 {
-            let _ = self.host.config().set_float(cfg_id, next);
+        let effective = if cfg_id != 0 {
+            if !self.host.config().set_float(cfg_id, next) {
+                self.player.trace_control("volume", "adjust", "configuration update refused");
+                return;
+            }
+            let observed = self.host.config().get_float(cfg_id);
+            if !observed.is_finite() || !(0.0..=2.0).contains(&observed) {
+                self.player.trace_control("volume", "adjust", "configuration readback invalid");
+                return;
+            }
+            observed
+        } else { next };
+        self.volume_boost_bits.store(effective.to_bits(), Ordering::Release);
+        if (effective - next).abs() > 0.001 {
+            self.player.trace_control("volume", "adjust", "readback differs from requested gain");
         }
         if show_toast {
             let now = now_ns();
             let prev = self.last_vol_toast_ns.load(Ordering::Relaxed);
             if prev == 0 || now.saturating_sub(prev) >= VOL_TOAST_MIN_GAP_NS {
                 self.last_vol_toast_ns.store(now, Ordering::Relaxed);
-                let pct = (next * 100.0).round() as u32;
+                let pct = (effective * 100.0).round() as u32;
                 self.host.toast(&format!("PengFM: Volume {pct}%"), 1_400);
             }
         }
     }
 
     fn launch_graphical_folder_picker(&self) {
-        if self.folder_picker_busy.swap(true, Ordering::AcqRel) {
+        let Ok(mut picker) = self.folder_picker.lock() else {
+            return;
+        };
+        if picker.is_some() {
             self.host
                 .toast("PengFM: folder picker is already open", 2_000);
             return;
         }
-        let host = self.host;
-        let data_dir = self.data_dir.clone();
-        let start_dir = self.active_music_dir();
-        let user_cfg = Arc::clone(&self.user_cfg);
-        let player = Arc::clone(&self.player);
-        let preset_idx = Arc::clone(&self.folder_preset_idx);
-        let folder_cfg_id = self.folder_cfg_id.load(Ordering::Acquire);
-        let busy = Arc::clone(&self.folder_picker_busy);
-
-        let spawned = thread::Builder::new()
-            .name("pengfm-folder-picker".to_owned())
-            .spawn(move || {
-                struct ClearBusy(Arc<AtomicBool>);
-                impl Drop for ClearBusy {
-                    fn drop(&mut self) {
-                        self.0.store(false, Ordering::Release);
-                    }
-                }
-                let _guard = ClearBusy(busy);
-
-                match pick_directory_dialog(host, &start_dir) {
-                    PickerOutcome::Selected(chosen) => {
-                        let recursive = if let Ok(mut cfg) = user_cfg.lock() {
-                            cfg.music_dir = chosen.to_string_lossy().into_owned();
-                            if let Err(err) = cfg.save(&data_dir) {
-                                host.log(
-                                    LogLevel::Warn,
-                                    &format!("PengFM: failed to save config.toml: {err}"),
-                                );
-                            }
-                            cfg.recursive
-                        } else {
-                            true
-                        };
-                        let prev_idx = preset_idx.swap(CUSTOM_PRESET_INDEX, Ordering::AcqRel);
-                        if folder_cfg_id != 0 && prev_idx != CUSTOM_PRESET_INDEX {
-                            if !host.config().set_choice(folder_cfg_id, CUSTOM_PRESET_INDEX) {
-                                player.reload_library(chosen.clone(), recursive);
-                            }
-                        } else {
-                            player.reload_library(chosen.clone(), recursive);
-                        }
-                        let name = chosen
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("selected folder");
-                        host.toast(&format!("PengFM: folder set to {name}"), 3_000);
-                    }
-                    PickerOutcome::Cancelled => {}
-                    PickerOutcome::NoTool => {
-                        host.toast(
-                            "PengFM: install zenity, kdialog, or yad for the folder picker",
-                            3_500,
-                        );
-                    }
-                }
-            });
-
-        if spawned.is_err() {
-            self.folder_picker_busy.store(false, Ordering::Release);
+        *picker = pick_directory_dialog(self.host, &self.active_music_dir());
+        if picker.is_none() {
+            self.host
+                .toast("PengFM: could not open zenity, kdialog, or yad", 3_500);
         }
+    }
+
+    fn poll_folder_picker(&self) {
+        let chosen = {
+            let Ok(mut picker) = self.folder_picker.lock() else {
+                return;
+            };
+            let Some(Poll::Ready(result)) = picker.as_mut().map(FolderPicker::poll) else {
+                return;
+            };
+            picker.take();
+            result
+        };
+        let Some(chosen) = chosen else {
+            return;
+        };
+        let recursive = if let Ok(mut cfg) = self.user_cfg.lock() {
+            cfg.music_dir = chosen.to_string_lossy().into_owned();
+            if let Err(err) = cfg.save(&self.data_dir) {
+                self.host.log(
+                    LogLevel::Warn,
+                    &format!("PengFM: failed to save config.toml: {err}"),
+                );
+            }
+            cfg.recursive
+        } else {
+            true
+        };
+        let folder_cfg_id = self.folder_cfg_id.load(Ordering::Acquire);
+        let previous = self
+            .folder_preset_idx
+            .swap(CUSTOM_PRESET_INDEX, Ordering::AcqRel);
+        if previous == CUSTOM_PRESET_INDEX
+            || folder_cfg_id == 0
+            || !self
+                .host
+                .config()
+                .set_choice(folder_cfg_id, CUSTOM_PRESET_INDEX)
+        {
+            self.player.reload_library(chosen.clone(), recursive);
+        }
+        let name = chosen
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("selected folder");
+        self.host
+            .toast(&format!("PengFM: folder set to {name}"), 3_000);
     }
 
     fn toggle_shuffle(&self) {
@@ -927,26 +956,6 @@ impl PengFmMod {
         );
     }
 
-    fn apply_browser_action(&self, action: BrowserAction) {
-        match action {
-            BrowserAction::None => {}
-            BrowserAction::Close => self.close_browser(),
-            BrowserAction::PlayTrack(idx) => {
-                self.player.jump_to_track(idx);
-                self.manual_card_at_ns.store(now_ns(), Ordering::Release);
-            }
-            BrowserAction::Prev => self.player.prev_track(),
-            BrowserAction::Next => self.player.next_track(),
-            BrowserAction::TogglePause => self.player.toggle_pause(),
-            BrowserAction::SeekDelta(delta) => {
-                self.player.seek_delta(delta);
-                self.last_scrub_at_ns.store(now_ns(), Ordering::Release);
-            }
-            BrowserAction::ToggleShuffle => self.toggle_shuffle(),
-            BrowserAction::ToggleRepeat => self.toggle_repeat(),
-            BrowserAction::SetFolder(folder) => self.player.set_folder_filter(folder),
-        }
-    }
 }
 
 fn with_mod(user: usize, f: impl FnOnce(&PengFmMod)) {
@@ -971,7 +980,7 @@ unsafe extern "C" fn on_folder_preset_change(user: usize, _id: ConfigId, index: 
 unsafe extern "C" fn on_volume_change(user: usize, _id: ConfigId, value: f64) {
     with_mod(user, |m| {
         m.volume_boost_bits
-            .store(value.to_bits(), Ordering::Release);
+            .store((if value.is_finite() { value.clamp(0.0, 2.0) } else { 1.0 }).to_bits(), Ordering::Release);
     });
 }
 
@@ -1047,37 +1056,17 @@ unsafe extern "C" fn on_reload_press(user: usize, _id: ConfigId) {
     });
 }
 
-unsafe extern "C" fn on_toggle_browser(user: usize, _id: ActionId) {
-    with_mod(user, |m| {
-        if browser_ui::is_open() {
-            m.close_browser();
-        } else {
-            m.open_browser();
-        }
-    });
-}
-
 unsafe extern "C" fn on_next_track(user: usize, _id: ActionId) {
-    with_mod(user, |m| {
-        if m.radio_selected.load(Ordering::Acquire) {
-            m.player.next_track();
-            m.manual_card_at_ns.store(now_ns(), Ordering::Release);
-        }
-    });
+    with_mod(user, |m| { m.request_transport(Transport::Next, "host_hotkey"); });
 }
 
 unsafe extern "C" fn on_prev_track(user: usize, _id: ActionId) {
-    with_mod(user, |m| {
-        if m.radio_selected.load(Ordering::Acquire) {
-            m.player.prev_track();
-            m.manual_card_at_ns.store(now_ns(), Ordering::Release);
-        }
-    });
+    with_mod(user, |m| { m.request_transport(Transport::Previous, "host_hotkey"); });
 }
 
 unsafe extern "C" fn on_seek_back(user: usize, _id: ActionId) {
     with_mod(user, |m| {
-        if m.radio_active.load(Ordering::Acquire) {
+        if m.track_controls_ready.load(Ordering::Acquire) && m.host.input().window_focused() && m.radio_active.load(Ordering::Acquire) {
             m.player.seek_delta(-SCRUB_FAST_STEP_SECS);
             let now = now_ns();
             m.last_scrub_at_ns.store(now, Ordering::Release);
@@ -1088,7 +1077,7 @@ unsafe extern "C" fn on_seek_back(user: usize, _id: ActionId) {
 
 unsafe extern "C" fn on_seek_fwd(user: usize, _id: ActionId) {
     with_mod(user, |m| {
-        if m.radio_active.load(Ordering::Acquire) {
+        if m.track_controls_ready.load(Ordering::Acquire) && m.host.input().window_focused() && m.radio_active.load(Ordering::Acquire) {
             m.player.seek_delta(SCRUB_FAST_STEP_SECS);
             let now = now_ns();
             m.last_scrub_at_ns.store(now, Ordering::Release);
@@ -1099,7 +1088,7 @@ unsafe extern "C" fn on_seek_fwd(user: usize, _id: ActionId) {
 
 unsafe extern "C" fn on_vol_up(user: usize, _id: ActionId) {
     with_mod(user, |m| {
-        if m.radio_selected.load(Ordering::Acquire) {
+        if m.track_controls_ready.load(Ordering::Acquire) && m.host.input().window_focused() && m.radio_selected.load(Ordering::Acquire) {
             m.adjust_volume(0.05, true);
         }
     });
@@ -1107,24 +1096,19 @@ unsafe extern "C" fn on_vol_up(user: usize, _id: ActionId) {
 
 unsafe extern "C" fn on_vol_down(user: usize, _id: ActionId) {
     with_mod(user, |m| {
-        if m.radio_selected.load(Ordering::Acquire) {
+        if m.track_controls_ready.load(Ordering::Acquire) && m.host.input().window_focused() && m.radio_selected.load(Ordering::Acquire) {
             m.adjust_volume(-0.05, true);
         }
     });
 }
 
 unsafe extern "C" fn on_toggle_pause(user: usize, _id: ActionId) {
-    with_mod(user, |m| {
-        if m.radio_selected.load(Ordering::Acquire) {
-            m.player.toggle_pause();
-            m.manual_card_at_ns.store(now_ns(), Ordering::Release);
-        }
-    });
+    with_mod(user, |m| { m.request_transport(Transport::TogglePause, "host_hotkey"); });
 }
 
 unsafe extern "C" fn on_toggle_shuffle(user: usize, _id: ActionId) {
     with_mod(user, |m| {
-        if m.radio_selected.load(Ordering::Acquire) {
+        if m.track_controls_ready.load(Ordering::Acquire) && m.host.input().window_focused() && m.radio_selected.load(Ordering::Acquire) {
             m.toggle_shuffle();
         }
     });
@@ -1132,8 +1116,16 @@ unsafe extern "C" fn on_toggle_shuffle(user: usize, _id: ActionId) {
 
 unsafe extern "C" fn on_toggle_repeat(user: usize, _id: ActionId) {
     with_mod(user, |m| {
-        if m.radio_selected.load(Ordering::Acquire) {
+        if m.track_controls_ready.load(Ordering::Acquire) && m.host.input().window_focused() && m.radio_selected.load(Ordering::Acquire) {
             m.toggle_repeat();
+        }
+    });
+}
+
+unsafe extern "C" fn on_cycle_source(user: usize, _id: ActionId) {
+    with_mod(user, |m| {
+        if m.track_controls_ready.load(Ordering::Acquire) && m.host.input().window_focused() && m.radio_selected.load(Ordering::Acquire) {
+            m.player.cycle_source();
         }
     });
 }
@@ -1144,15 +1136,69 @@ unsafe extern "C" fn on_show_card(user: usize, _id: ActionId) {
     });
 }
 
-enum PickerOutcome {
-    Selected(PathBuf),
-    Cancelled,
-    NoTool,
+const MAX_PICKER_OUTPUT: usize = 4096;
+
+struct FolderPicker {
+    process: pengvin_mod::programs::Started,
+    bytes: Vec<u8>,
+}
+
+impl FolderPicker {
+    fn new(process: pengvin_mod::programs::Started) -> io::Result<Self> {
+        use std::os::fd::AsFd;
+        set_nonblocking(process.output.as_fd())?;
+        set_nonblocking(process.errors.as_fd())?;
+        Ok(Self {
+            process,
+            bytes: Vec::new(),
+        })
+    }
+
+    fn poll(&mut self) -> Poll<Option<PathBuf>> {
+        // Drain stderr so a noisy picker can finish. Both reads are bounded and nonblocking.
+        let _ = self.process.errors.read(&mut [0; MAX_PICKER_OUTPUT]);
+        let remaining = MAX_PICKER_OUTPUT + 1 - self.bytes.len();
+        let read = (&mut self.process.output)
+            .take(remaining as u64)
+            .read_to_end(&mut self.bytes);
+        if self.bytes.len() > MAX_PICKER_OUTPUT {
+            return Poll::Ready(None);
+        }
+        match read {
+            Ok(_) => Poll::Ready(picker_path(&self.bytes)),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
+            Err(_) => Poll::Ready(None),
+        }
+    }
+}
+
+fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
+    // SAFETY: the descriptor is borrowed from an open file for both fcntl calls.
+    let result = unsafe {
+        let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+        if flags == -1 {
+            -1
+        } else {
+            libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK)
+        }
+    };
+    if result == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn picker_path(bytes: &[u8]) -> Option<PathBuf> {
+    let raw = std::str::from_utf8(bytes).ok()?;
+    let picked = raw.strip_suffix('\n').unwrap_or(raw);
+    let path = PathBuf::from(picked);
+    path.is_dir().then_some(path)
 }
 
 /// Launches the user's native Linux graphical folder picker (`zenity`, `kdialog`, or `yad`)
 /// directly via `host.programs().start` (no shell, `network = false`).
-fn pick_directory_dialog(host: Host, start_dir: &std::path::Path) -> PickerOutcome {
+fn pick_directory_dialog(host: Host, start_dir: &std::path::Path) -> Option<FolderPicker> {
     let programs = host.programs();
     let start_str = start_dir.to_string_lossy();
     let zenity_dir = format!("--filename={}/", start_str.trim_end_matches('/'));
@@ -1183,32 +1229,39 @@ fn pick_directory_dialog(host: Host, start_dir: &std::path::Path) -> PickerOutco
     ];
 
     for argv in attempts {
-        match programs.start(&argv, None, 0, false) {
-            Ok(started) => {
-                let mut raw = String::new();
-                let _ = started.output.take(4096).read_to_string(&mut raw);
-                let picked = raw.trim();
-                if picked.is_empty() {
-                    return PickerOutcome::Cancelled;
-                }
-                let path = PathBuf::from(picked);
-                if path.is_dir() {
-                    return PickerOutcome::Selected(path);
-                }
-                return PickerOutcome::Cancelled;
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => {
-                host.log(
-                    LogLevel::Warn,
-                    &format!("PengFM: folder picker '{}' failed: {err}", argv[0]),
-                );
-                continue;
-            }
+        match programs
+            .start(&argv, None, 0, false)
+            .and_then(FolderPicker::new)
+        {
+            Ok(picker) => return Some(picker),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => host.log(
+                LogLevel::Warn,
+                &format!("PengFM: folder picker '{}' failed: {err}", argv[0]),
+            ),
         }
     }
 
-    PickerOutcome::NoTool
+    None
+}
+
+/// Prefer the live wheel preview when available, otherwise use the native index.
+fn wheel_selection(native_selected: bool, tile: wheel::Tile, now: u64) -> bool {
+    if tile.at_ns != 0 && now.saturating_sub(tile.at_ns) <= 250_000_000 {
+        tile.visible && tile.selected
+    } else { native_selected }
+}
+
+fn pad_transport(prev: u32, buttons: u32, held_mask: u32, wheel: bool) -> Option<(Transport, u32)> {
+    if !wheel { return None; }
+    let shoulders = PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER;
+    let button = buttons & shoulders;
+    let rising = buttons & !prev & !held_mask;
+    match button {
+        PAD_RIGHT_SHOULDER if rising & button != 0 => Some((Transport::Next, button)),
+        PAD_LEFT_SHOULDER if rising & button != 0 => Some((Transport::Previous, button)),
+        _ => None,
+    }
 }
 
 /// Keeps consumed gamepad buttons masked on subsequent polls until physically released.
@@ -1223,24 +1276,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn folder_picker_waits_without_blocking_and_preserves_path_whitespace() {
+        use std::io::Write;
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+
+        let dir = std::env::temp_dir().join(format!("pengfm-picker-{}", std::process::id()));
+        let music = dir.join("Music ");
+        std::fs::create_dir_all(&music).unwrap();
+        let (output, mut dialog_output) = UnixStream::pair().unwrap();
+        let (errors, _dialog_errors) = UnixStream::pair().unwrap();
+        let mut picker = FolderPicker::new(pengvin_mod::programs::Started {
+            pid: 0,
+            output: std::fs::File::from(OwnedFd::from(output)),
+            errors: std::fs::File::from(OwnedFd::from(errors)),
+            extra: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(picker.poll(), Poll::Pending);
+        dialog_output
+            .write_all(music.as_os_str().as_encoded_bytes())
+            .unwrap();
+        assert_eq!(picker.poll(), Poll::Pending);
+        dialog_output.write_all(b"\n").unwrap();
+        drop(dialog_output);
+        let result = picker.poll();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(result, Poll::Ready(Some(music)));
+    }
+
+    #[test]
+    fn shoulder_transport_is_contextual_and_edge_triggered() {
+        let rb = PAD_RIGHT_SHOULDER;
+        let lb = PAD_LEFT_SHOULDER;
+        assert_eq!(pad_transport(0, rb, 0, true), Some((Transport::Next, rb)));
+        assert_eq!(pad_transport(0, lb, 0, true), Some((Transport::Previous, lb)));
+        assert_eq!(pad_transport(rb, rb, 0, true), None);
+        assert_eq!(pad_transport(0, rb, 0, false), None);
+        assert_eq!(pad_transport(0, rb | lb, 0, true), None);
+        assert_eq!(pad_transport(0, rb, rb, true), None);
+        assert_eq!(pad_transport(0, PAD_X, 0, true), None);
+        assert_eq!(pad_transport(rb, rb, 0, true), None);
+    }
+
+    #[test]
     fn gamepad_hold_mask_persists_until_release() {
-        // Rising RB+A latches PAD_A.
-        let hold1 = advance_hold_mask(0, PAD_RIGHT_SHOULDER | PAD_A, PAD_A);
-        assert_eq!(hold1, PAD_A);
+        let rb = PAD_RIGHT_SHOULDER;
+        let lb = PAD_LEFT_SHOULDER;
+        let hold = advance_hold_mask(0, rb, rb);
+        assert_eq!(hold, rb);
+        assert_eq!(advance_hold_mask(hold, rb | lb, 0), rb);
+        assert_eq!(advance_hold_mask(hold, 0, 0), 0);
+    }
 
-        // Poll 2: A still held (even with RB released) stays masked.
-        let hold2 = advance_hold_mask(hold1, PAD_A, 0);
-        assert_eq!(hold2, PAD_A);
-
-        // Poll 3: A released clears the mask.
-        let hold3 = advance_hold_mask(hold2, 0, 0);
-        assert_eq!(hold3, 0);
-
-        // Closing queue latches PAD_B; poll 2 keeps PAD_B masked until released.
-        let b_latched = advance_hold_mask(PAD_B, PAD_B, 0);
-        assert_eq!(b_latched, PAD_B);
-        let b_held_with_other = advance_hold_mask(b_latched, PAD_B | PAD_X, 0);
-        assert_eq!(b_held_with_other, PAD_B);
-        assert_eq!(advance_hold_mask(b_held_with_other, PAD_X, 0), 0);
+    #[test]
+    fn wheel_preview_overrides_stale_native_index() {
+        let t = wheel::Tile { at_ns: 100, selected: false, visible: true, ..Default::default() };
+        assert!(!wheel_selection(true, t, 101));
+        assert!(wheel_selection(true, t, 300_000_000));
+        assert!(wheel_selection(false, wheel::Tile { selected: true, ..t }, 101));
     }
 }

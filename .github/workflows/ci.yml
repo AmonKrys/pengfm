@@ -20,12 +20,19 @@ jobs:
           toolchain: "1.100.1"
           components: clippy
 
-      - name: Validate scripts and catalog
+      - name: Install Python for manager tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate scripts and manager
         run: |
+          for f in compilar.sh instalar.sh configurar.sh coletar-logs.sh; do bash -n "$f"; done
           sh -n install-pengfm.sh
           sh -n scripts/pengfm-folder.sh
           bash -n install.sh
-          python3 -c 'import json; d=json.load(open("catalog.json")); assert d["schema_version"]==1 and len(d["mods"])>=1'
+          python3 -c 'import json,tomllib; d=json.load(open("catalog.json")); v=tomllib.load(open("Cargo.toml","rb"))["package"]["version"]; assert d["schema_version"]==1 and next(m for m in d["mods"] if m["id"]=="pengfm")["version"]==v==tomllib.load(open("mod.toml","rb"))["version"]'
+          python3 -m unittest discover -s tests
 
       - name: Run unit tests
         env:
@@ -47,8 +54,17 @@ jobs:
           SO="target/release/libpengfm.so"
           EXPORTS="$(nm -D --defined-only "$SO" | awk '{print $3}')"
           test "$EXPORTS" = "pengvin_mod_entry"
-          ! ldd "$SO" | grep -q "not found"
+          echo "Exported symbols: $EXPORTS"
+          DEPS="$(ldd "$SO")"
+          printf '%s\n' "$DEPS"
+          if grep -q "not found" <<< "$DEPS"; then
+            echo "Missing shared library dependency" >&2
+            exit 1
+          fi
+          BAD_NEEDED="$(readelf -d "$SO" | awk '/NEEDED/{gsub(/[\[\]]/,"",$5); print $5}' | grep -Ev '^(libc\.so\.6|libm\.so\.6|libgcc_s\.so\.1|ld-linux-x86-64\.so\.2)$' || true)"
+          test -z "$BAD_NEEDED" || { echo "Unexpected NEEDED libraries: $BAD_NEEDED" >&2; exit 1; }
           MAX_GLIBC="$(objdump -T "$SO" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV | tail -n1)"
+          echo "Max GLIBC: $MAX_GLIBC"
           python3 - "$MAX_GLIBC" <<'PY'
           import sys
           ver = tuple(int(x) for x in sys.argv[1].split("_")[1].split("."))

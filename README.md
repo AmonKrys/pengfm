@@ -1,82 +1,105 @@
+<p align="center">
+  <img src="images/banner.svg" alt="PengFM — Local radio for PengVIn" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/AmonKrys/pengfm/actions/workflows/ci.yml"><img src="https://github.com/AmonKrys/pengfm/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/AmonKrys/pengfm/releases"><img src="https://img.shields.io/github/v/release/AmonKrys/pengfm?label=release" alt="Published release"></a>
+  <img src="https://img.shields.io/badge/platform-Linux%20x86--64-0e7490" alt="Linux x86-64">
+  <img src="https://img.shields.io/badge/PengVIn-ABI%201.6%2B-7c3aed" alt="PengVIn ABI 1.6+">
+  <img src="https://img.shields.io/badge/playback-offline-0e7490" alt="Offline">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-475569" alt="GPL-3.0-or-later"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/AmonKrys/pengfm/releases">Downloads</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="docs/GUIDE.md">Full guide</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="ROADMAP.md">Roadmap</a>
+</p>
+
 # PengFM
 
-Local FM radio station mod for PengVIn on Linux x86-64 (ABI 1.6+).
+PengFM is a Linux mod for PengVIn that adds a radio station for local music files. Select it from the vehicle radio wheel alongside the original stations. Playback, decoding and metadata processing run offline.
 
-PengFM adds a custom station to the title's vehicle radio wheel without replacing stock stations. It decodes local audio files in pure Rust with no network access (`network = false`) and no external decoder binaries.
+## Features
 
-## What it does
+| Feature | Description |
+| --- | --- |
+| Native radio wheel | Select PengFM like any other station; control playback with the wheel open. |
+| Audio formats | MP3, FLAC, ALAC, AAC, WAV and OGG/Vorbis, including album art and track metadata. |
+| Vehicle acoustics | 3D exterior vehicle muffling, distance attenuation, stereo panning and live spectrum. |
+| Loudness | ReplayGain or approximate -12 LUFS normalization, with a 0–200% user gain. |
+| Playback | Local source switching, reversible shuffle order, seek across track end and persistent playback state. |
+| Library manager | Optional Linux desktop configuration and background library indexing. |
 
-- Plays local MP3, FLAC, ALAC (`.m4a`), AAC, WAV, and OGG/Vorbis files using `symphonia` and reads tags and cover art via `lofty`.
-- Levels track loudness to `-12 LUFS` using ReplayGain tags or background EBU R128 scans cached in `loudness_cache.toml`.
-- Applies 3D exterior vehicle acoustics (Cytomic TPT/ZDF low-pass muffling, distance rolloff from 2.5 m to 28 m, and stereo panning) when you step outside your vehicle, or pauses on exit if configured.
-- Renders cover art on the radio wheel, a bottom-left Now Playing card with a 16-band FFT spectrum, and an `F9` queue and subfolder filter overlay.
-- Follows the title's radio volume slider, dialogue ducking, and pause state.
+Version 0.5.2 replaces the F9 queue with playback controls on the radio wheel. Check [published releases](https://github.com/AmonKrys/pengfm/releases) for available prebuilt versions; a source version is not a release asset.
 
 ## Installation
 
-### PengVIn Launcher (recommended)
+Close the title and launcher before installation. Use only one custom radio mod at a time.
 
-1. Open PengVIn Launcher, go to Mods, then Browse, then Sources.
-2. Paste `https://github.com/AmonKrys/pengfm` and add it.
-3. Select PengFM and click Install, then enable it in the Installed tab.
+### PengVIn Launcher (recommended for published builds)
 
-### Universal Linux script (no Rust required)
+Open Mods → Browse → Sources, add `https://github.com/AmonKrys/pengfm` if needed, then install the available PengFM version and enable it under Installed. The official community catalog may lag behind GitHub releases.
 
-Run directly from the latest GitHub release (verifies SHA-256 before extracting):
+### Linux prebuilt (no Rust required)
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/AmonKrys/pengfm/main/install-pengfm.sh | sh
-```
-
-Or install offline from a downloaded `.tar.gz` archive:
+Download the installer, inspect it if desired, and run it:
 
 ```sh
-./install-pengfm.sh --archive pengfm-v0.4.1-linux-x86_64.tar.gz
+curl -fsSL https://raw.githubusercontent.com/AmonKrys/pengfm/main/install-pengfm.sh -o install-pengfm.sh
+sh install-pengfm.sh
 ```
 
-### Build from source
+The installer downloads the latest published release and verifies its SHA-256. For an offline archive, verify its SHA-256 against the release's SHA256SUMS before passing it to `sh install-pengfm.sh --archive /path/to/archive.tar.gz`.
 
-Requires Rust `1.100.1` (selected automatically by `rust-toolchain.toml`):
+### Build from source (CachyOS / Arch)
 
 ```sh
-./install.sh
+sudo pacman -S --needed base-devel rustup binutils util-linux python tk
+bash compilar.sh
+bash instalar.sh
+bash configurar.sh
 ```
 
-## Choosing a music folder
-
-PengFM supports three ways to pick your local music library:
-
-1. Default folder: open PengVIn Launcher, go to Mods, select PengFM, click Open folder on `data/pengfm`, and place audio files inside `music/`.
-2. PengVIn menu presets: change Music folder in PengVIn Launcher or in-game under Pause, Settings, PengVIn, Mods, PengFM. Presets include `XDG_MUSIC_DIR`, common home folders, and mounted drives under `/run/media` and `/mnt`.
-3. Graphical folder picker: click Choose folder (File Manager) in the in-game PengVIn Mods menu. It uses `zenity`, `kdialog`, or `yad` and saves the path to `data/pengfm/config.toml`.
+Rust is pinned to 1.100.1. Python 3.11+ and Tk are needed only for the optional desktop manager. Build artifacts are staged only after successful checks. Existing music and playback data are preserved by the source installer. See the [full guide](docs/GUIDE.md) for logs, source presets, dependency notes and custom paths.
 
 ## Controls
 
-Default bindings follow Lafy Music. Keyboard actions (including numpad `6/4/5/8/2/*`) can be remapped in Pause, Settings, PengVIn, Mods; held `Numpad 3` / `Numpad 1` scrub and gamepad combos are fixed.
+Open the native radio wheel and highlight PengFM. The following controls apply to 0.5.2; earlier releases use different bindings.
 
-| Action | Keyboard | Gamepad |
-|---|---|---|
-| Next track | `END` or `Numpad 6` | `RB + A` |
-| Previous track or restart | `HOME` or `Numpad 4` | `RB + B` |
-| Pause or resume | `PAUSE` or `Numpad 5` | `RB + X` |
-| Fast-forward or rewind | Hold `Numpad 3` / `Numpad 1` (or `Ctrl+]` / `Ctrl+[`) | Hold `D-Pad Left + RT` / `LT` (half = 1s, full = 5s) |
-| Volume +5% / -5% | `]` / `[` or `Numpad 8` / `Numpad 2` | Wheel open (no bumpers): `Y` / `B` |
-| Toggle shuffle | `Numpad *` or `Ctrl+Shift+S` | Via `F9` queue |
-| Toggle repeat one | `Ctrl+Shift+R` | Via `F9` queue |
-| Open track queue | `F9` | D-Pad, `A`, `B`, `LB`, `RB` |
-| Show Now Playing card | `Ctrl+M` | Shown on track change |
+| Action | Controller | Keyboard |
+| --- | --- | --- |
+| Next / previous | RB / LB | End / Home, Numpad 6/4, Ctrl+Right/Left |
+| Seek | RT / LT | Ctrl+]/Ctrl+[ or hold Numpad 3/1 |
+| Switch local source | X (if available) | Ctrl+Shift+M |
+| Volume + / − | Y / B | ]/[ or Numpad 8/2 |
+| Pause / resume | — | Pause / Numpad 5 |
+| Shuffle / repeat one | Launcher settings | Ctrl+Shift+S or Numpad * / Ctrl+Shift+R |
+| Now playing | Automatic | Ctrl+M |
 
-## Compatibility and conflicts
+The analog stick remains the native station selector. Gamepad controls are contextual and fixed; registered keyboard actions are remappable. The held Numpad 3/1 scrub is fixed. See the [full guide](docs/GUIDE.md) for timing, behavior and limitations.
 
-- Requires PengVIn ABI 1.6+ and title build `1.0.2.1` (`1794606036`). On other builds the mod stays inactive.
-- Release binaries are compiled on Ubuntu 22.04 (`GLIBC <= 2.35`, `x86-64` baseline) with no dependencies beyond `libc`, `libm`, and `libgcc_s`, and work on Debian 12+, Ubuntu 22.04+, Fedora, Arch, CachyOS, SteamOS, Bazzite, and openSUSE.
-- Do not enable PengFM alongside other mods that append radio stations to the vehicle radio wheel (such as Spotify Radio, Nightwave Plaza, Custom Radio, YTMusic Radio, `nubston-radio-manager`, `skyline` radio, or VISE radio mods).
-- Default `F9` queue hotkey overlaps with `leonida-undead`, `topper-trainer`, `skyline`, and `fastermp`; remap it in PengVIn Hotkeys if needed.
+## Compatibility
 
-## Attribution
+- Linux x86-64; PengVIn ABI 1.6+; title build 1.0.2.1 (1794606036).
+- Release builds target Ubuntu 22.04 with GLIBC ≤ 2.35. The release workflow verifies ELF exports and shared dependencies.
+- Do not enable alongside other custom radio station mods: Spotify Radio, Nightwave Plaza, Custom Radio, YTMusic Radio, nubston-radio-manager, skyline (radio), VISE radio mods or other station-table modifications.
+- HOME/END may overlap with variable-weather, HOME with x3gps, and ]/[ with villain-fps. No F9 binding in 0.5.2.
+- Optional graphical folder picker: zenity, kdialog or yad. The desktop manager uses Python/Tk.
+- No streaming, online radio, high-quality sinc resampling, gapless playback, crossfade or EQ is claimed in this release.
 
-`src/title.rs`, `src/wheel.rs`, and `src/metadata.rs` derive from PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later).
+## Documentation and support
 
-## License
+Read the [user and technical guide](docs/GUIDE.md), [changelog](CHANGELOG.md) and [roadmap](ROADMAP.md). For installed archives, these documents are also available in the [upstream repository](https://github.com/AmonKrys/pengfm).
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+If a source build fails, check `compile.log`. Run `bash coletar-logs.sh` to collect diagnostics from the source tree. Review logs before posting them; they can include local music paths.
+
+[Report an issue](https://github.com/AmonKrys/pengfm/issues) with the PengFM version, title build, PengVIn version, reproduction steps and relevant logs.
+
+## License and attribution
+
+[GPL-3.0-or-later](LICENSE). `src/title.rs`, `src/wheel.rs` and `src/metadata.rs` derive from PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for provenance and third-party references.
