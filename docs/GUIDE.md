@@ -52,9 +52,9 @@ Logs are in `<mods>/.pengvin/data/pengfm/pengfm-diagnostics.log` (4 MiB rotation
 
 ## Compatibility / limitations
 
-- Existing station registration is exclusive; **do not enable with other custom radio mods**, including Lafy, Spotify Radio, Custom Radio, Vice/VISE radio extensions and other mods altering the station table.
-- VISE is not required. The original build guard and title hook signatures are retained. This is not a RAGE mixer replacement. Lafy's Windows `XApuEnqueueCommand`/`XApuDequeueResult` hooks need validation in the PengVIn host. The SDK APU tap lacks a documented stream identity suitable for selective radio replacement; no speculative mixer hook is installed.
+- Existing station registration is exclusive; **do not enable with other custom radio mods**, including Spotify Radio, Custom Radio, Vice/VISE radio extensions and other mods altering the station table.
+- VISE is not required. The original build guard and title hook signatures are retained. This is not a RAGE mixer replacement. Windows-specific audio hooks are not used by PengFM. The SDK APU tap lacks a documented stream identity suitable for selective radio replacement; no speculative mixer hook is installed.
 - Spotify/MPRIS/PipeWire capture, YouTube Music, Apple Music, Plex, Jellyfin, online radio, multiple independent wheel stations, native world emitters, mobile app and high-quality resampling are not implemented in this package. Do not interpret the manager as a streaming client.
 - Local CachyOS testing: 31 Rust unit tests passed; RB/LB and seek-through-end were confirmed in gameplay. The 12 Python tests cover the manager and simulated Cargo packaging. Public CI, Clippy and the Ubuntu 22.04 GLIBC gate must pass before a new release. No prebuilt library is included in this source tree.
 
-Original PengFM licensing: GPL-3.0-or-later. `title.rs`, `wheel.rs`, and `metadata.rs` derive from PengVIn bundled Spotify Radio under GPL-3.0-or-later. No Lafy source code or indexes are redistributed.
+Original PengFM licensing: GPL-3.0-or-later. `title.rs`, `wheel.rs`, and `metadata.rs` derive from PengVIn bundled Spotify Radio under GPL-3.0-or-later. See the [third-party notices](../THIRD_PARTY_NOTICES.md) for provenance and reference material.
