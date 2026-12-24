@@ -25,6 +25,19 @@ jobs:
           toolchain: "1.100.1"
           components: clippy
 
+      - name: Install Python for validation
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate manifests and packaging
+        run: |
+          for f in compilar.sh instalar.sh configurar.sh coletar-logs.sh install.sh; do bash -n "$f"; done
+          sh -n install-pengfm.sh
+          sh -n scripts/pengfm-folder.sh
+          python3 -c 'import json,tomllib,os; d=json.load(open("catalog.json")); v=tomllib.load(open("Cargo.toml","rb"))["package"]["version"]; lock=tomllib.load(open("Cargo.lock","rb")); assert d["schema_version"]==1 and next(m for m in d["mods"] if m["id"]=="pengfm")["version"]==v==tomllib.load(open("mod.toml","rb"))["version"]==next(p["version"] for p in lock["package"] if p["name"]=="pengfm"); assert tomllib.load(open("mod.toml","rb"))["enabled"] is False; assert os.environ.get("GITHUB_REF_TYPE")!="tag" or os.environ["GITHUB_REF_NAME"]=="v"+v'
+          python3 -m unittest discover -s tests
+
       - name: Run unit tests and clippy
         env:
           CARGO_INCREMENTAL: "0"

@@ -26,7 +26,7 @@ flock -n 9 || fail 'Outra compilação/instalação já está em execução.'
 # Invalidate any old success marker before checking prerequisites or running Cargo.
 [[ ! -L dist ]] || fail 'dist é link simbólico; operação recusada.'
 rm -f -- dist/.build-ok
-printf 'PengFM 0.5.2 | %s | %s\n' "$(date -Is)" "$(uname -sm)"
+printf 'PengFM 0.5.3 | %s | %s\n' "$(date -Is)" "$(uname -sm)"
 for cmd in cargo rustc readelf awk sha256sum mktemp; do
     command -v "$cmd" >/dev/null || fail "Ferramenta ausente: $cmd. No CachyOS: sudo pacman -S --needed base-devel rustup binutils util-linux"
 done

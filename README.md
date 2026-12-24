@@ -69,7 +69,7 @@ Rust is pinned to 1.100.1. Python 3.11+ and Tk are needed only for the optional 
 
 ## Controls
 
-Open the native radio wheel and highlight PengFM. The following controls apply to 0.5.2; earlier releases use different bindings.
+Open the native radio wheel and highlight PengFM. The following controls apply to 0.5.2 and 0.5.3; earlier releases use different bindings.
 
 | Action | Controller | Keyboard |
 | --- | --- | --- |
@@ -87,9 +87,9 @@ The analog stick remains the native station selector. Gamepad controls are conte
 
 - Linux x86-64; PengVIn ABI 1.6+; title build 1.0.2.1 (1794606036).
 - Release builds target Ubuntu 22.04 with GLIBC ≤ 2.35. The release workflow verifies ELF exports and shared dependencies.
-- Do not enable alongside other custom radio station mods: Spotify Radio, Nightwave Plaza, Custom Radio, YTMusic Radio, nubston-radio-manager, skyline (radio), VISE radio mods or other station-table modifications.
-- HOME/END may overlap with variable-weather, HOME with x3gps, and ]/[ with villain-fps. No F9 binding in 0.5.2.
-- Optional graphical folder picker: zenity, kdialog or yad. The desktop manager uses Python/Tk.
+- Do not enable alongside other custom radio station mods: Spotify Radio, non-stop-pop, Nightwave Plaza, Custom Radio, YTMusic Radio, nubston-radio-manager, skyline (radio), VISE radio mods or other station-table modifications.
+- HOME/END may overlap with variable-weather and fp-seat-height, HOME with x3gps, and ]/[ with villain-fps. No F9 binding since 0.5.2.
+- Optional graphical folder picker: zenity, kdialog or yad. The optional desktop manager is available from the source repository and uses Python/Tk.
 - No streaming, online radio, high-quality sinc resampling, gapless playback, crossfade or EQ is claimed in this release.
 
 ## Documentation and support

@@ -2,6 +2,7 @@
 //! Localized text object hook (`0x4FFE10`) that provides our custom station name on the FM wheel.
 
 use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
 use pengvin_mod::Host;
@@ -71,26 +72,34 @@ pub fn stage(host: Host, s: &TitleServices) -> bool {
 }
 
 unsafe extern "C" fn before(_user: usize, regs: *mut Regs) {
-    let regs = unsafe { &mut *regs };
-    let ours = regs.rdx as u32 == STATION_KEY;
-    REQUESTS.with(|requests| requests.borrow_mut().push(ours));
-    if ours {
-        regs.rdx = WKTT_KEY as u64;
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(regs) = (unsafe { regs.as_mut() }) else {
+            return;
+        };
+        let ours = regs.rdx as u32 == STATION_KEY;
+        REQUESTS.with(|requests| requests.borrow_mut().push(ours));
+        if ours {
+            regs.rdx = WKTT_KEY as u64;
+        }
+    }));
 }
 
 unsafe extern "C" fn after(_user: usize, regs: *mut Regs) {
-    let ours = REQUESTS.with(|requests| requests.borrow_mut().pop().unwrap_or(false));
-    if !ours {
-        return;
-    }
-    let Some(s) = SERVICES.get() else {
-        return;
-    };
-    let regs = unsafe { &mut *regs };
-    if let Some(label) = get_or_create_label(s, regs.rax as usize) {
-        regs.rax = std::ptr::from_ref(label) as u64;
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(regs) = (unsafe { regs.as_mut() }) else {
+            return;
+        };
+        let ours = REQUESTS.with(|requests| requests.borrow_mut().pop().unwrap_or(false));
+        if !ours {
+            return;
+        }
+        let Some(s) = SERVICES.get() else {
+            return;
+        };
+        if let Some(label) = get_or_create_label(s, regs.rax as usize) {
+            regs.rax = std::ptr::from_ref(label) as u64;
+        }
+    }));
 }
 
 fn get_or_create_label(s: &TitleServices, object: usize) -> Option<&'static TextObject> {
@@ -189,6 +198,16 @@ mod tests {
         }
         put(object, &0u64.to_le_bytes());
         assert!(make_label(&s, object).is_none());
+    }
+
+    #[test]
+    fn null_registers_do_not_change_request_stack() {
+        REQUESTS.with(|r| r.borrow_mut().push(true));
+        unsafe {
+            before(0, std::ptr::null_mut());
+            after(0, std::ptr::null_mut());
+        }
+        REQUESTS.with(|r| assert_eq!(r.borrow_mut().pop(), Some(true)));
     }
 
     #[test]

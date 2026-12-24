@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3 (unreleased)
+
+- Guard station-label FFI callbacks against Rust unwinding and null register pointers.
+- Reject null registers in the metadata hook.
+- Document radio and keyboard overlaps with non-stop-pop and fp-seat-height.
+- Run Python packaging and catalog validation before publishing a release.
+- Keep existing staged hooks; shared detour migration requires runtime verification.
+
 ## 0.5.2
 
 - Replace the F9 browser with contextual radio-wheel controls: LB/RB, LT/RT, X and Y/B.

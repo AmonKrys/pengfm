@@ -1,5 +1,5 @@
 name = "PengFM"
-version = "0.5.2"
+version = "0.5.3"
 author = "krys"
 description = "Local music radio for the title's vehicle radio wheel. Offline playback, contextual controls, album art, approximate -12 LUFS leveling, exterior vehicle acoustics and live spectrum."
 library = "libpengfm.so"

@@ -326,7 +326,7 @@ fn refresh(s: &TitleServices, context: usize) -> Option<()> {
 
 unsafe extern "C" fn layout_hook(_user: usize, regs: *mut Regs) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if HOOK_GATE.load(Ordering::Acquire) == 0 || SETTING.with(|v| v.replace(true)) {
+        if regs.is_null() || HOOK_GATE.load(Ordering::Acquire) == 0 || SETTING.with(|v| v.replace(true)) {
             return;
         }
         struct Reset;
