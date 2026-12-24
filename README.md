@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/banner.svg" alt="PengFM — Your music. Your radio." width="100%">
+  <img src="images/banner.svg" alt="PengFM — Local radio for PengVIn" width="100%">
 </p>
 
 <p align="center">
@@ -20,22 +20,22 @@
   <a href="ROADMAP.md">Roadmap</a>
 </p>
 
-# Your personal radio station
+# PengFM
 
-PengFM integrates your local music library directly into the native vehicle radio wheel. No stock stations are replaced. Playback, decoding and metadata processing are offline, with no accounts or external streaming services.
+PengFM is a Linux mod for PengVIn that adds a radio station for local music files. Select it from the vehicle radio wheel alongside the original stations. Playback, decoding and metadata processing run offline.
 
 ## Features
 
-| Feature | Experience |
+| Feature | Description |
 | --- | --- |
 | Native radio wheel | Select PengFM like any other station; control playback with the wheel open. |
-| Your local library | MP3, FLAC, ALAC, AAC, WAV and OGG/Vorbis, including album art and track metadata. |
-| Immersive audio | 3D exterior vehicle muffling, distance attenuation, stereo panning and live spectrum. |
-| Consistent volume | ReplayGain or approximate -12 LUFS normalization, with a 0–200% user gain. |
-| Radio Wheel Edition | Local source switching, reversible shuffle order, seek across track end and persistent playback state. |
+| Audio formats | MP3, FLAC, ALAC, AAC, WAV and OGG/Vorbis, including album art and track metadata. |
+| Vehicle acoustics | 3D exterior vehicle muffling, distance attenuation, stereo panning and live spectrum. |
+| Loudness | ReplayGain or approximate -12 LUFS normalization, with a 0–200% user gain. |
+| Playback | Local source switching, reversible shuffle order, seek across track end and persistent playback state. |
 | Library manager | Optional Linux desktop configuration and background library indexing. |
 
-The 0.5.2 source introduces contextual radio-wheel transport in place of the old F9 queue. Check [published releases](https://github.com/AmonKrys/pengfm/releases) for available prebuilt versions; a source version is not a release asset.
+Version 0.5.2 replaces the F9 queue with playback controls on the radio wheel. Check [published releases](https://github.com/AmonKrys/pengfm/releases) for available prebuilt versions; a source version is not a release asset.
 
 ## Installation
 
