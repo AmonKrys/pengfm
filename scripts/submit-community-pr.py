@@ -62,12 +62,12 @@ def submit(version, root):
         askpass.write_text('#!/bin/sh\ncase "$1" in *Username*) printf "%s\\n" Krys;; *Password*) printf "%s\\n" "$GTAHUB_TOKEN";; *) exit 1;; esac\n')
         askpass.chmod(0o700)
         env = dict(os.environ, GIT_ASKPASS=str(askpass), GIT_TERMINAL_PROMPT="0")
-        remote = git("-c", "credential.helper=", "ls-remote", "--heads", "fork", "refs/heads/"+branch, env=env)
+        remote = git("-c", "credential.helper=", "-c", "http.followRedirects=false", "ls-remote", "--heads", "fork", "refs/heads/"+branch, env=env)
         if remote:
-            git("-c", "credential.helper=", "fetch", "fork", "refs/heads/"+branch, env=env)
+            git("-c", "credential.helper=", "-c", "http.followRedirects=false", "fetch", "fork", "refs/heads/"+branch, env=env)
             require(git("rev-parse", "HEAD^{tree}") == git("rev-parse", "FETCH_HEAD^{tree}"), "Fork branch already exists with different contents; review manually")
         else:
-            git("-c", "credential.helper=", "push", "fork", "HEAD:refs/heads/"+branch, env=env)
+            git("-c", "credential.helper=", "-c", "http.followRedirects=false", "push", "fork", "HEAD:refs/heads/"+branch, env=env)
     for page in range(1, 101):
         prs = api(f"repos/{UPSTREAM}/pulls?state=open&limit=50&page={page}", token)
         for pr in prs:
