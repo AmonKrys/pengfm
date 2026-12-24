@@ -630,11 +630,13 @@ impl NativeMod for PengFmMod {
                 if was_held { return true; }
             } else if self.direct_keys_held.load(Ordering::Acquire) & bit != 0 {
                 return true;
-            } else if modifiers == MOD_CTRL && self.host.input().window_focused() && self.track_controls_ready.load(Ordering::Acquire) {
-                if self.request_transport(action, "direct_key") {
-                    self.direct_keys_held.fetch_or(bit, Ordering::AcqRel);
-                    return true;
-                }
+            } else if modifiers == MOD_CTRL
+                && self.host.input().window_focused()
+                && self.track_controls_ready.load(Ordering::Acquire)
+                && self.request_transport(action, "direct_key")
+            {
+                self.direct_keys_held.fetch_or(bit, Ordering::AcqRel);
+                return true;
             }
         }
         false
