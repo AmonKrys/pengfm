@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Push only to Krys's fork and propose a PR; never merge or force push."""
+"""Push only to Krys's fork and propose a PR; never force-push or merge the PR."""
 import json
 import os
 from pathlib import Path
@@ -79,11 +79,20 @@ def submit(version, root):
             if git("rev-parse", "HEAD^{tree}") == git("rev-parse", "FETCH_HEAD^{tree}"):
                 print("Fork branch already up to date")
             else:
-                changed = git("diff", "--name-only", "FETCH_HEAD", "HEAD").splitlines()
+                # The fork branch may be based on an older upstream main. Verify it only
+                # ever changed catalog.json, then advance it with a merge commit whose
+                # tree is the candidate (current upstream main + catalog edit) and whose
+                # parents are the old branch head and current upstream main. This is a
+                # fast-forward push that brings in upstream main, so the PR diff stays
+                # catalog-only without force-pushing.
+                base = git("merge-base", "FETCH_HEAD", "HEAD")
+                changed = git("diff", "--name-only", base, "FETCH_HEAD").splitlines()
                 require(changed == ["catalog.json"], "Fork branch differs in unexpected files; review manually")
-                updated = git("commit-tree", "HEAD^{tree}", "-p", "FETCH_HEAD", "-m", message)
-                require(git("diff", "--name-only", "FETCH_HEAD", updated).splitlines() == ["catalog.json"],
+                upstream_main = git("rev-parse", "HEAD^")
+                updated = git("commit-tree", "HEAD^{tree}", "-p", "FETCH_HEAD", "-p", upstream_main, "-m", message)
+                require(git("diff", "--name-only", upstream_main, updated).splitlines() == ["catalog.json"],
                         "Fork branch update would change unexpected files")
+                git("merge-base", "--is-ancestor", "FETCH_HEAD", updated)
                 git("update-ref", "refs/heads/"+branch, updated)
                 git("-c", "credential.helper=", "-c", "http.followRedirects=false", "push", "fork", updated+":refs/heads/"+branch, env=env)
                 print("Updated fork branch: "+updated)
