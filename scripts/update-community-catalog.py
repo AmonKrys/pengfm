@@ -2,6 +2,7 @@
 """Verify a stable published release; edit only the existing linked PengFM entry."""
 import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 import sys
@@ -51,6 +52,17 @@ def replace_entry(text, old, new):
     expected["linked"][expected["linked"].index(old)] = new
     require(json.loads(output) == expected, "Unexpected changes outside PengFM")
     return output
+
+
+def published_utc(release):
+    stamp = release.get("published_at")
+    require(isinstance(stamp, str) and bool(stamp), "Missing release published_at")
+    try:
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("Invalid release published_at") from None
+    require(when.tzinfo is not None, "Release published_at needs a timezone")
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def metadata(version, repo_root):
@@ -132,6 +144,7 @@ def prepare(version, root, repo_root=None):
     updated = dict(old)
     for k in ("version", "summary", "description", "hotkeys", "notes"):
         updated[k] = current[k]
+    updated["updated"] = published_utc(release)
     updated["notes"] = updated["notes"].replace(" Source-only until a matching verified prebuilt is released.", "")
     updated["source"] = f"https://github.com/{REPO}/tree/{commit}"
     updated["prebuilt"] = dict(repo=REPO, tag=tag, asset=asset_name, sha256=digest[7:], size=count)

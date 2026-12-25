@@ -81,15 +81,15 @@ Open the native radio wheel and highlight PengFM. The following controls apply t
 | Shuffle / repeat one | Launcher settings | Ctrl+Shift+S or Numpad * / Ctrl+Shift+R |
 | Now playing | Automatic | Ctrl+M |
 
-The analog stick remains the native station selector. Gamepad controls are contextual and fixed; registered keyboard actions are remappable. The held Numpad 3/1 scrub is fixed. See the [full guide](docs/GUIDE.md) for timing, behavior and limitations.
+The analog stick remains the native station selector. Gamepad controls, Ctrl+Right/Left and the held Numpad 3/1 scrub are fixed; registered keyboard actions are remappable. Next/previous and pause keyboard shortcuts act during any gameplay while the game window is focused, even when PengFM is not the selected station. See the [full guide](docs/GUIDE.md) for timing, behavior and limitations.
 
 ## Compatibility
 
 - Linux x86-64; PengVIn ABI 1.6+; title build 1.0.2.1 (1794606036).
 - Release builds target Ubuntu 22.04 with GLIBC ≤ 2.35. The release workflow verifies ELF exports and shared dependencies.
 - Do not enable alongside other custom radio station mods: Spotify Radio, non-stop-pop, Nightwave Plaza, Custom Radio, YTMusic Radio, nubston-radio-manager, skyline (radio), VISE radio mods or other station-table modifications.
-- HOME/END may overlap with variable-weather, fp-seat-height (Right Alt + Home/End) and manual-6 (manual mode); HOME with x3gps; Numpad 1–5 with florinida-fr; Ctrl+M with manual-6; and ]/[ with villain-fps. RB may overlap with brake-check (Flash-to-pass, which can be disabled in Brake Check) and with other mods' contextual RB + D-Pad/RSB chords. Pause, Home and End are also Custom Radio playback defaults while its station is selected (covered by the Custom Radio conflict). No F9 binding since 0.5.2.
-- Optional source-tree tools (not bundled in the prebuilt archive and not required for playback): the desktop manager needs Python 3.11+ and Tk; `scripts/pengfm-folder.sh` needs zenity, kdialog or yad. Running `install-pengfm.sh` from the source tree offers the folder picker when that script is present beside it.
+- HOME/END may overlap with variable-weather, fp-seat-height (Right Alt + Home/End) and manual-6 (manual mode); HOME with x3gps; END with Kerosene (Spooner Mode); Numpad 1–5 with florinida-fr; Numpad 5/8 with Flying Cars; Ctrl+M with manual-6; and ]/[ with villain-fps and ViceDrive (radio overlay). RB may overlap with brake-check (Flash-to-pass, which can be disabled in Brake Check) and with other mods' contextual RB + D-Pad/RSB chords while PengFM is highlighted on the open wheel. LB may overlap with Mimi's Police Overhaul, Nubston's Money Manager (including its Trainer variant), Mission & Moments Replay, Select Fire, Leonida Patrol, VICEHUSTLING and Villain-FPV (clutch) while PengFM is highlighted on the open wheel. Pause, Home and End are also Custom Radio playback defaults while its station is selected (covered by the Custom Radio conflict). No F9 binding since 0.5.2.
+- The compiled mod includes a "Choose folder (File Manager)" button that invokes zenity, kdialog or yad when available. Optional source-tree tools (not bundled in the prebuilt archive and not required for playback): the desktop manager needs Python 3.11+ and Tk; `scripts/pengfm-folder.sh` needs zenity, kdialog or yad. Running `install-pengfm.sh` from the source tree offers the folder picker when that script is present beside it.
 - No streaming, online radio, high-quality sinc resampling, gapless playback, crossfade or EQ is claimed in this release.
 
 ## Documentation and support

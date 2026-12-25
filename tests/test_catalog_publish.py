@@ -23,7 +23,8 @@ update = load("update-community-catalog")
 submit = load("submit-community-pr")
 VERSION = "0.5.3"
 COMMIT = "a" * 40
-OLD = {"id": "pengfm", "name": "PengFM", "version": "0.4.1", "library": "libpengfm.so"}
+OLD = {"id": "pengfm", "name": "PengFM", "version": "0.4.1", "library": "libpengfm.so",
+       "updated": "2026-12-23T19:44:19Z"}
 SOURCE = dict(OLD, version=VERSION, license="GPL-3.0-or-later",
               summary="Local music", description="Offline", hotkeys="RB/LB",
               notes="No F9 binding. Source-only until a matching verified prebuilt is released.")
@@ -63,6 +64,7 @@ class CatalogTests(unittest.TestCase):
             value = {"object": {"type": "commit", "sha": COMMIT}}
         elif url.endswith("/releases/tags/v0.5.3"):
             value = {"tag_name": "v0.5.3", "draft": False, "prerelease": False,
+                     "published_at": "2026-12-23T22:27:41-03:00",
                      "assets": [{"name": "pengfm-v0.5.3-linux-x86_64.tar.gz", "state": "uploaded",
                                  "size": len(self.payload), "digest": "sha256:" + hashlib.sha256(self.payload).hexdigest(),
                                  "browser_download_url": self.asset_url}]}
@@ -87,6 +89,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(doc["mods"], [OTHER])
         m = doc["linked"][0]
         self.assertEqual(m["version"], VERSION)
+        self.assertEqual(m["updated"], "2026-12-24T01:27:41Z")
         self.assertTrue(m["source"].endswith(COMMIT))
         self.assertEqual(m["summary"], "Local music radio")
         self.assertEqual(m["notes"], "Updated notice. No F9 binding.")
@@ -101,6 +104,18 @@ class CatalogTests(unittest.TestCase):
         with patch.object(update, "fetch", self.mock_fetch):
             with self.assertRaisesRegex(ValueError, "Current catalog version mismatch"):
                 update.prepare(VERSION, self.root, bad)
+        self.assertEqual(self.path.read_text(), self.original)
+
+    def test_missing_release_date_rejected_without_edit(self):
+        def no_date(url):
+            if url.endswith("/releases/tags/v0.5.3"):
+                value = json.loads(self.mock_fetch(url).read())
+                del value["published_at"]
+                return io.BytesIO(json.dumps(value).encode())
+            return self.mock_fetch(url)
+        with patch.object(update, "fetch", no_date):
+            with self.assertRaisesRegex(ValueError, "Missing release published_at"):
+                update.prepare(VERSION, self.root, self.source_root)
         self.assertEqual(self.path.read_text(), self.original)
 
     def test_wrong_packaged_version_rejected_without_edit(self):
