@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sync the vendored PengVIn SDK to upstream ABI 1.8, include its MIT `LICENSE` verbatim, and document the SDK in the third-party notices. PengFM still declares `abi = "1.6"` and uses only the ABI 1.6 host interface.
+
 ## 0.5.3 (published 2026-12-24)
 
 - Guard station-label FFI callbacks against Rust unwinding and null register pointers.

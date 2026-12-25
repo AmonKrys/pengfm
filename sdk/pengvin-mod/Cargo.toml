@@ -1,8 +1,24 @@
 [package]
 name = "pengvin-mod"
 description = "Native mod ABI for PengVIn"
-version = "0.3.1"
+version = "0.2.3"
 edition = "2024"
 rust-version = "1.98"
-license = "GPL-3.0-or-later"
+license = "MIT"
 publish = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "allow"
+mem_forget = "warn"
+lossy_float_literal = "warn"
+unchecked_time_subtraction = "warn"
+map_err_ignore = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+let_underscore_future = "warn"

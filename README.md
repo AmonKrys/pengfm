@@ -102,4 +102,4 @@ If a source build fails, check `compile.log`. Run `bash coletar-logs.sh` to coll
 
 ## License and attribution
 
-[GPL-3.0-or-later](LICENSE). `src/title.rs`, `src/wheel.rs` and `src/metadata.rs` derive from PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for provenance and third-party references.
+[GPL-3.0-or-later](LICENSE). `src/title.rs`, `src/wheel.rs` and `src/metadata.rs` derive from PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later). The vendored PengVIn SDK (`sdk/pengvin-mod`) is under the MIT license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for provenance, third-party references and the SDK license text.
