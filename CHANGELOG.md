@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Sync the vendored PengVIn SDK to upstream ABI 1.8, include its MIT `LICENSE` verbatim, and document the SDK in the third-party notices. PengFM still declares `abi = "1.6"` and uses only the ABI 1.6 host interface.
+- Credit Spelo's YTMusic Radio and Nightwave Plaza Radio (GPL-3.0-or-later) for the `src/station_label.rs` hook implementation in the file header, third-party notices and catalog attribution.
 
 ## 0.5.3 (published 2026-12-24)
 

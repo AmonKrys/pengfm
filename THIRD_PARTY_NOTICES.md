@@ -4,7 +4,7 @@
 
 PengFM is distributed under GPL-3.0-or-later (see [LICENSE](LICENSE)). The existing source notices in `src/title.rs`, `src/wheel.rs` and `src/metadata.rs` identify their origin as PengVIn's bundled Spotify Radio (`mods/spotify-radio`, GPL-3.0-or-later). Retain these notices and the applicable license terms when redistributing. The vendored PengVIn SDK and Cargo dependencies retain their own applicable licensing terms; the root license does not relicense third-party material.
 
-`src/station_label.rs` implements the title's localized text-object hook contract for the private PengFM station label. The same title-build hook address (`0x4FFE10`), 14-byte function prologue and WKTT label values are used by other PengVIn community radio mods (custom-radio, ytmusic-radio, plaza-radio and nubston-radio-manager). They are title data and an ecosystem-wide hook contract for title build 1.0.2.1, not material from Lafy Music.
+`src/station_label.rs` implements the title's localized text-object hook contract for the private PengFM station label. It closely follows the `station_label.rs` implementations in YTMusic Radio and Nightwave Plaza Radio by Spelo (GPL-3.0-or-later), including the hook flow and label handling. The title-build hook address (`0x4FFE10`), 14-byte function prologue and WKTT label values are shared with other PengVIn community radio mods (custom-radio, ytmusic-radio, plaza-radio and nubston-radio-manager); those shared elements are title data and an ecosystem-wide hook contract for title build 1.0.2.1, not material from Lafy Music.
 
 ## Vendored PengVIn SDK
 

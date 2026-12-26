@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Localized text object hook (`0x4FFE10`) that provides our custom station name on the FM wheel.
+//!
+//! Closely follows the `station_label.rs` implementations in YTMusic Radio and Nightwave Plaza
+//! Radio by Spelo (GPL-3.0-or-later).
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
