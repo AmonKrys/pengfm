@@ -251,7 +251,16 @@ fn collect_files(
         else if path.is_file() && is_supported_audio(&path) { out.push(path); }
     }
     subdirs.sort(); ancestors.push(canonical);
-    for sub in subdirs { collect_files(&sub, true, ancestors, out, stop)?; }
+    for sub in subdirs {
+        let depth = ancestors.len();
+        let result = collect_files(&sub, true, ancestors, out, stop);
+        ancestors.truncate(depth);
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("scan cancelled".into());
+        }
+        // An inaccessible child should not hide tracks found in other folders.
+        if result.is_err() { continue; }
+    }
     ancestors.pop(); Ok(())
 }
 
@@ -515,6 +524,22 @@ impl Playlist {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_subfolder_does_not_abort_scan() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pengfm-unreadable-{}", std::process::id()));
+        fs::create_dir_all(dir.join("blocked")).unwrap();
+        fs::create_dir_all(dir.join("readable")).unwrap();
+        fs::write(dir.join("readable/track.mp3"), []).unwrap();
+        fs::set_permissions(dir.join("blocked"), fs::Permissions::from_mode(0o000)).unwrap();
+        let inaccessible = fs::read_dir(dir.join("blocked")).is_err();
+        let result = LibraryIndex::default().scan(&dir, true, &std::sync::atomic::AtomicBool::new(false));
+        fs::set_permissions(dir.join("blocked"), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(result.unwrap().0.len(), 1);
+        if unsafe { libc::geteuid() } != 0 { assert!(inaccessible); }
+    }
 
     #[test]
     fn parses_artist_and_title_from_filename() {

@@ -69,7 +69,7 @@ Rust is pinned to 1.100.1. Python 3.11+ and Tk are needed only for the optional 
 
 ## Controls
 
-Open the native radio wheel and highlight PengFM. The following controls apply to 0.5.2 and 0.5.3; earlier releases use different bindings.
+Open the native radio wheel and highlight PengFM. The following controls apply to the current source; earlier releases may use different bindings.
 
 | Action | Controller | Keyboard |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ Open the native radio wheel and highlight PengFM. The following controls apply t
 | Shuffle / repeat one | Launcher settings | Ctrl+Shift+S or Numpad * / Ctrl+Shift+R |
 | Now playing | Automatic | Ctrl+M |
 
-The analog stick remains the native station selector. Gamepad controls, Ctrl+Right/Left and the held Numpad 3/1 scrub are fixed; registered keyboard actions are remappable. Next/previous and pause keyboard shortcuts act during any gameplay while the game window is focused, even when PengFM is not the selected station. See the [full guide](docs/GUIDE.md) for timing, behavior and limitations.
+The analog stick remains the native station selector. Gamepad controls, Ctrl+Right/Left and the held Numpad 3/1 scrub are fixed; registered keyboard actions are remappable. Next/previous and pause keyboard shortcuts require PengFM to be selected. Release both triggers after opening the wheel before using RT/LT to seek. See the [full guide](docs/GUIDE.md) for timing, behavior and limitations.
 
 ## Compatibility
 

@@ -102,6 +102,7 @@ struct PengFmMod {
     prev_pad_buttons: [AtomicU32; 4],
     pad_hold_mask: [AtomicU32; 4],
     pad_scrub_next_ns: [AtomicU64; 4],
+    pad_scrub_armed: [AtomicBool; 4],
     pad_vol_next_ns: [AtomicU64; 4],
     key_scrub_next_ns: AtomicU64,
 }
@@ -174,6 +175,7 @@ impl NativeMod for PengFmMod {
             prev_pad_buttons: [const { AtomicU32::new(0) }; 4],
             pad_hold_mask: [const { AtomicU32::new(0) }; 4],
             pad_scrub_next_ns: [const { AtomicU64::new(0) }; 4],
+            pad_scrub_armed: [const { AtomicBool::new(false) }; 4],
             pad_vol_next_ns: [const { AtomicU64::new(0) }; 4],
             key_scrub_next_ns: AtomicU64::new(0),
         })
@@ -633,7 +635,7 @@ impl NativeMod for PengFmMod {
             } else if modifiers == MOD_CTRL
                 && self.host.input().window_focused()
                 && self.track_controls_ready.load(Ordering::Acquire)
-                && self.request_transport(action, "direct_key")
+                && self.request_transport(action, "direct_key", false)
             {
                 self.direct_keys_held.fetch_or(bit, Ordering::AcqRel);
                 return true;
@@ -651,6 +653,7 @@ impl NativeMod for PengFmMod {
             self.prev_pad_buttons[idx].store(0, Ordering::Release);
             self.pad_hold_mask[idx].store(0, Ordering::Release);
             self.pad_scrub_next_ns[idx].store(0, Ordering::Relaxed);
+            self.pad_scrub_armed[idx].store(false, Ordering::Release);
             self.pad_vol_next_ns[idx].store(0, Ordering::Relaxed);
             return 0;
         }
@@ -671,7 +674,7 @@ impl NativeMod for PengFmMod {
             let shoulders = PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER;
             newly_consumed |= rising & shoulders;
             if let Some((action, _)) = pad_transport(prev, pad.buttons, prev_hold, true) {
-                self.request_transport(action, "wheel_shoulder");
+                self.request_transport(action, "wheel_shoulder", true);
             }
             if pad.buttons & shoulders == 0 && rising & PAD_X != 0
                 && self.player.snapshot().can_cycle_source {
@@ -690,7 +693,9 @@ impl NativeMod for PengFmMod {
 
         // 2. Radio-wheel seeking (open wheel + RT = forward, LT = rewind):
         //    half trigger (0.12..0.78) = 1s steps; full trigger (>0.78) = 5s steps; repeats at 4 Hz.
-        let scrub_hold = wheel_open && ((pad.right_trigger > 0.12) ^ (pad.left_trigger > 0.12));
+        let armed = scrub_armed(self.pad_scrub_armed[idx].load(Ordering::Acquire), wheel_open, pad.left_trigger, pad.right_trigger);
+        self.pad_scrub_armed[idx].store(armed, Ordering::Release);
+        let scrub_hold = armed && ((pad.right_trigger > 0.12) ^ (pad.left_trigger > 0.12));
         if scrub_hold {
             let (dir, trig) = if pad.right_trigger >= pad.left_trigger {
                 (1.0, pad.right_trigger)
@@ -706,14 +711,12 @@ impl NativeMod for PengFmMod {
                 self.pad_scrub_next_ns[idx]
                     .store(now + SCRUB_REPEAT_NS, Ordering::Relaxed);
             }
-            // Triggers are scrub controls only while PengFM owns the open wheel.
-            pad.right_trigger = 0.0;
-            pad.left_trigger = 0.0;
         } else {
             self.pad_scrub_next_ns[idx].store(0, Ordering::Relaxed);
         }
 
-        if wheel_open && pad.right_trigger > 0.12 && pad.left_trigger > 0.12 {
+        // Consume triggers on the selected wheel even while waiting for their release.
+        if wheel_open && (pad.right_trigger > 0.12 || pad.left_trigger > 0.12) {
             pad.right_trigger = 0.0; pad.left_trigger = 0.0;
         }
 
@@ -760,9 +763,13 @@ impl NativeMod for PengFmMod {
 }
 
 impl PengFmMod {
-    fn request_transport(&self, action: Transport, origin: &'static str) -> bool {
-        let eligible = self.track_controls_ready.load(Ordering::Acquire)
-            && self.host.input().window_focused();
+    fn request_transport(&self, action: Transport, origin: &'static str, wheel_selected: bool) -> bool {
+        let eligible = transport_allowed(
+            self.track_controls_ready.load(Ordering::Acquire),
+            self.host.input().window_focused(),
+            self.radio_selected.load(Ordering::Acquire),
+            wheel_selected,
+        );
         if !eligible {
             self.player.trace_control(origin, action.label(), "blocked: gameplay/focus");
             return false;
@@ -775,6 +782,7 @@ impl PengFmMod {
     }
 
     fn suspend_audio(&self) {
+        for armed in &self.pad_scrub_armed { armed.store(false, Ordering::Release); }
         self.player.update_audio_state(AudioState::default());
         self.radio_active.store(false, Ordering::Release);
         self.radio_selected.store(false, Ordering::Release);
@@ -1057,11 +1065,11 @@ unsafe extern "C" fn on_reload_press(user: usize, _id: ConfigId) {
 }
 
 unsafe extern "C" fn on_next_track(user: usize, _id: ActionId) {
-    with_mod(user, |m| { m.request_transport(Transport::Next, "host_hotkey"); });
+    with_mod(user, |m| { m.request_transport(Transport::Next, "host_hotkey", false); });
 }
 
 unsafe extern "C" fn on_prev_track(user: usize, _id: ActionId) {
-    with_mod(user, |m| { m.request_transport(Transport::Previous, "host_hotkey"); });
+    with_mod(user, |m| { m.request_transport(Transport::Previous, "host_hotkey", false); });
 }
 
 unsafe extern "C" fn on_seek_back(user: usize, _id: ActionId) {
@@ -1103,7 +1111,7 @@ unsafe extern "C" fn on_vol_down(user: usize, _id: ActionId) {
 }
 
 unsafe extern "C" fn on_toggle_pause(user: usize, _id: ActionId) {
-    with_mod(user, |m| { m.request_transport(Transport::TogglePause, "host_hotkey"); });
+    with_mod(user, |m| { m.request_transport(Transport::TogglePause, "host_hotkey", false); });
 }
 
 unsafe extern "C" fn on_toggle_shuffle(user: usize, _id: ActionId) {
@@ -1252,6 +1260,14 @@ fn wheel_selection(native_selected: bool, tile: wheel::Tile, now: u64) -> bool {
     } else { native_selected }
 }
 
+fn scrub_armed(armed: bool, wheel_open: bool, left: f32, right: f32) -> bool {
+    wheel_open && (armed || (left <= 0.12 && right <= 0.12))
+}
+
+fn transport_allowed(ready: bool, focused: bool, selected: bool, wheel_selected: bool) -> bool {
+    ready && focused && (selected || wheel_selected)
+}
+
 fn pad_transport(prev: u32, buttons: u32, held_mask: u32, wheel: bool) -> Option<(Transport, u32)> {
     if !wheel { return None; }
     let shoulders = PAD_LEFT_SHOULDER | PAD_RIGHT_SHOULDER;
@@ -1327,6 +1343,24 @@ mod tests {
         assert_eq!(hold, rb);
         assert_eq!(advance_hold_mask(hold, rb | lb, 0), rb);
         assert_eq!(advance_hold_mask(hold, 0, 0), 0);
+    }
+
+    #[test]
+    fn seek_waits_for_both_triggers_to_be_released_each_time_wheel_opens() {
+        assert!(!scrub_armed(false, true, 0.0, 0.8));
+        assert!(!scrub_armed(false, true, 0.7, 0.0));
+        assert!(scrub_armed(false, true, 0.0, 0.0));
+        assert!(scrub_armed(true, true, 0.0, 0.8));
+        assert!(!scrub_armed(true, false, 0.0, 0.8));
+    }
+
+    #[test]
+    fn transport_requires_focus_and_station_or_wheel_selection() {
+        assert!(!transport_allowed(true, true, false, false));
+        assert!(transport_allowed(true, true, true, false));
+        assert!(transport_allowed(true, true, false, true));
+        assert!(!transport_allowed(false, true, true, false));
+        assert!(!transport_allowed(true, false, true, false));
     }
 
     #[test]
